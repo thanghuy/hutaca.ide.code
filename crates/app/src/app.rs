@@ -67,6 +67,9 @@ pub struct Proc {
     pub config: String,
     pub kind: ProcKind,
     pub cwd: PathBuf,
+    pub command: String,
+    /// Stopped by the user: its exit isn't a failure.
+    pub stopped: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -200,6 +203,8 @@ pub enum Action {
     ShowCallers,
     GoToDefinition,
     OpenFolderDialog,
+    /// A folder path typed by the user.
+    OpenFolder(PathBuf),
     Reload,
     EditLaunchFile,
     SetLang(Lang),
@@ -240,7 +245,14 @@ pub struct HutacaApp {
     pub output: VecDeque<OutLine>,
     pub procs: HashMap<ProcessId, Proc>,
     next_pid: ProcessId,
-    pub build_problems: Vec<Problem>,
+    /// Problems parsed from each configuration's output, by configuration name,
+    /// so running one configuration clears only its own.
+    pub build_problems: BTreeMap<String, Vec<Problem>>,
+    /// The side bar is shown (clicking the active activity icon hides it).
+    pub sidebar_open: bool,
+    /// Give the keyboard to the workspace search field / terminal input on the next frame.
+    pub focus_search: bool,
+    pub focus_terminal: bool,
     pub lsp_problems: HashMap<PathBuf, Vec<Problem>>,
     pub lsp: HashMap<Family, LspSlot>,
     pub debug: Option<DebugState>,
@@ -249,6 +261,12 @@ pub struct HutacaApp {
     pub list: Option<ListPopup>,
     pub quick_open: Option<QuickOpen>,
     pub confirm_close: Option<usize>,
+    /// The window was asked to close with unsaved files.
+    pub confirm_quit: bool,
+    /// The user answered: close even with unsaved files.
+    pub allow_close: bool,
+    /// The folder typed in the workspace menu (for when no folder dialog is available).
+    pub folder_input: String,
     pub search: SearchState,
     pub find: FindState,
     pub terminal: TerminalState,
@@ -312,7 +330,10 @@ impl HutacaApp {
             output: VecDeque::new(),
             procs: HashMap::new(),
             next_pid: 1,
-            build_problems: Vec::new(),
+            build_problems: BTreeMap::new(),
+            sidebar_open: true,
+            focus_search: false,
+            focus_terminal: false,
             lsp_problems: HashMap::new(),
             lsp: HashMap::new(),
             debug: None,
@@ -321,6 +342,9 @@ impl HutacaApp {
             list: None,
             quick_open: None,
             confirm_close: None,
+            confirm_quit: false,
+            allow_close: false,
+            folder_input: String::new(),
             search: SearchState::default(),
             find: FindState::default(),
             terminal: TerminalState {
@@ -615,10 +639,7 @@ impl HutacaApp {
         Some(match slot {
             LspSlot::Starting => (self.l("starting…", "đang khởi động…").to_string(), false),
             LspSlot::Ready(c) => (c.name.clone(), c.is_alive()),
-            LspSlot::Missing => (
-                self.l("no language server (text search)", "chưa có language server (tìm theo text)").to_string(),
-                false,
-            ),
+            LspSlot::Missing => (self.l("text search", "tìm theo text").to_string(), false),
             LspSlot::Failed(e) => (e.clone(), false),
         })
     }
@@ -642,6 +663,11 @@ impl HutacaApp {
             self.toast(self.l("Put the cursor on a function name", "Đặt con trỏ vào tên hàm"));
             return;
         };
+        if doc.lang.is_keyword(&symbol) {
+            let text = self.l("«{w}» is a keyword, not a function", "«{w}» là từ khoá, không phải tên hàm");
+            self.toast(text.replace("{w}", &symbol));
+            return;
+        }
         let index = hutaca_core::LineIndex::new(&doc.text);
         let (line, column) = index.position(&doc.text, range.start);
         let line_text = doc.line_text(line).to_string();
@@ -710,13 +736,33 @@ impl HutacaApp {
                 if kind != ProcKind::Terminal {
                     self.info(name, format!("$ {command}"));
                 }
-                self.procs.insert(id, Proc { handle, config: name.to_string(), kind, cwd });
+                let (config, command) = (name.to_string(), command.to_string());
+                self.procs.insert(id, Proc { handle, config, kind, cwd, command, stopped: false });
                 Some(id)
             }
             Err(e) => {
                 self.error(name, format!("{command}: {e}"));
                 None
             }
+        }
+    }
+
+    /// What to do when a command's program isn't installed (exit code 127).
+    fn missing_program_hint(&self, program: &str) -> String {
+        match program {
+            "dotnet" => self
+                .l("dotnet isn't on PATH: install the .NET SDK.", "Không có dotnet trong PATH: cài .NET SDK.")
+                .into(),
+            "ng" | "vite" | "next" | "react-scripts" => self
+                .l(
+                    "{p} isn't installed: run npm install in the project folder.",
+                    "Chưa có {p}: chạy npm install trong thư mục dự án.",
+                )
+                .replace("{p}", program),
+            "npm" | "npx" | "node" | "pnpm" | "yarn" => self
+                .l("{p} isn't on PATH: install Node.js.", "Không có {p} trong PATH: cài Node.js.")
+                .replace("{p}", program),
+            _ => self.l("{p} isn't on PATH.", "Không có {p} trong PATH.").replace("{p}", program),
         }
     }
 
@@ -735,7 +781,7 @@ impl HutacaApp {
             self.toast(format!("{} {}", config.name, self.l("is already running", "đang chạy rồi")));
             return;
         }
-        self.build_problems.retain(|p| !p.path.starts_with(config.cwd_in(&root)));
+        self.build_problems.remove(&config.name);
         self.bottom_tab = BottomTab::Output;
         self.spawn_process(&config.name, &config.command, config.cwd_in(&root), config.env.clone(), ProcKind::Run);
     }
@@ -744,7 +790,13 @@ impl HutacaApp {
         let Some(config) = self.configs.get(index).cloned() else { return };
         let names: Vec<String> =
             if config.kind == ConfigKind::Compound { config.members.clone() } else { vec![config.name.clone()] };
-        for p in self.procs.values().filter(|p| names.contains(&p.config) && p.kind != ProcKind::Terminal) {
+        let build = format!("{} (build)", config.name);
+        for p in self
+            .procs
+            .values_mut()
+            .filter(|p| (names.contains(&p.config) || p.config == build) && p.kind != ProcKind::Terminal)
+        {
+            p.stopped = true;
             p.handle.stop(Duration::from_secs(3));
         }
         if self.debug.as_ref().is_some_and(|d| names.contains(&d.name) || d.name == config.name) {
@@ -756,7 +808,8 @@ impl HutacaApp {
     }
 
     pub fn stop_all(&mut self) {
-        for p in self.procs.values() {
+        for p in self.procs.values_mut() {
+            p.stopped = true;
             p.handle.stop(Duration::from_secs(3));
         }
         self.pending_debug = None;
@@ -839,7 +892,7 @@ impl HutacaApp {
                 };
                 let name = format!("{} (build)", config.name);
                 if let Some(pid) = self.spawn_process(&name, &build, root, BTreeMap::new(), ProcKind::Build) {
-                    self.build_problems.clear();
+                    self.build_problems.remove(&name);
                     self.debug = Some(DebugState::starting(&config.name));
                     self.pending_debug = Some((pid, config, adapter));
                 }
@@ -1124,8 +1177,9 @@ impl HutacaApp {
                         continue;
                     }
                     if let Some(problem) = problems::parse_line(&text, &cwd) {
-                        self.build_problems.push(problem);
-                        problems::dedup(&mut self.build_problems);
+                        let list = self.build_problems.entry(p.config.clone()).or_default();
+                        list.push(problem);
+                        problems::dedup(list);
                     }
                     let source: Arc<str> = p.config.as_str().into();
                     self.push_output(OutLine { source, text, err });
@@ -1142,8 +1196,15 @@ impl HutacaApp {
                             );
                         }
                     } else {
-                        let text = format!("{} {code_text}", self.l("exited with code", "kết thúc, mã"));
-                        let err = code != Some(0);
+                        let (text, err) = if p.stopped {
+                            (self.l("stopped", "đã dừng").to_string(), false)
+                        } else if code == Some(127) || (cfg!(windows) && code == Some(9009)) {
+                            let program = p.command.split_whitespace().next().unwrap_or("").to_string();
+                            let hint = self.missing_program_hint(&program);
+                            (format!("{} {code_text}. {hint}", self.l("exited with code", "kết thúc, mã")), true)
+                        } else {
+                            (format!("{} {code_text}", self.l("exited with code", "kết thúc, mã")), code != Some(0))
+                        };
                         self.push_output(OutLine { source: p.config.as_str().into(), text, err });
                     }
                     if self.pending_debug.as_ref().is_some_and(|(pid, _, _)| *pid == id) {
@@ -1399,6 +1460,19 @@ impl HutacaApp {
             }
             Action::ShowCallers => self.find_symbol(ListKind::Callers),
             Action::GoToDefinition => self.find_symbol(ListKind::Definitions),
+            Action::OpenFolder(path) => {
+                let text = path.to_string_lossy();
+                let path = match (text.strip_prefix("~/"), hutaca_core::util::home_dir()) {
+                    (Some(rest), Some(home)) => home.join(rest),
+                    _ => path.clone(),
+                };
+                if path.is_dir() {
+                    self.open_folder(path);
+                } else {
+                    let msg = self.l("Not a folder: {p}", "Không phải thư mục: {p}");
+                    self.toast(msg.replace("{p}", &path.display().to_string()));
+                }
+            }
             Action::OpenFolderDialog => {
                 if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                     self.open_folder(dir);
@@ -1430,7 +1504,10 @@ impl HutacaApp {
             }
             Action::SaveActive => self.save_active(),
             Action::QuickOpen => self.quick_open = Some(QuickOpen { query: String::new(), selected: 0 }),
-            Action::ShowBottom(tab) => self.bottom_tab = tab,
+            Action::ShowBottom(tab) => {
+                self.bottom_tab = tab;
+                self.focus_terminal = tab == BottomTab::Terminal;
+            }
         }
     }
 
@@ -1464,14 +1541,17 @@ impl HutacaApp {
 
     /// Problems for the Problems tab: build output, then language servers.
     pub fn all_problems(&self) -> Vec<&Problem> {
-        let mut v: Vec<&Problem> = self.build_problems.iter().chain(self.lsp_problems.values().flatten()).collect();
+        let mut v: Vec<&Problem> =
+            self.build_problems.values().flatten().chain(self.lsp_problems.values().flatten()).collect();
+        problems::dedup_refs(&mut v);
         v.sort_by(|a, b| a.severity.cmp(&b.severity).then(a.path.cmp(&b.path)).then(a.line.cmp(&b.line)));
         v
     }
 
     pub fn problems_for(&self, path: &Path) -> Vec<&Problem> {
         self.build_problems
-            .iter()
+            .values()
+            .flatten()
             .chain(self.lsp_problems.get(path).into_iter().flatten())
             .filter(|p| p.path == path)
             .collect()
@@ -1723,6 +1803,77 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert_eq!(problems[0].line, 24);
         assert!(problems[0].path.ends_with("Controllers/OrdersController.cs"));
+    }
+
+    fn custom(app: &mut HutacaApp, name: &str, command: &str) -> usize {
+        app.configs.push(RunConfig {
+            name: name.into(),
+            kind: ConfigKind::Custom,
+            command: command.into(),
+            cwd: ".".into(),
+            env: BTreeMap::new(),
+            members: Vec::new(),
+            debug: None,
+        });
+        app.configs.len() - 1
+    }
+
+    #[test]
+    fn running_one_configuration_keeps_the_others_problems() {
+        let mut app = app();
+        let a = custom(&mut app, "a", "echo src/app/x.ts:3:5 - error TS2304: Cannot find name 'y'.");
+        let b = custom(&mut app, "b", "echo ok");
+        app.apply(Action::Run(a));
+        wait(&mut app, |s| !s.is_config_running("a"));
+        assert_eq!(app.all_problems().len(), 1);
+        // Both run from the workspace root; b's run must not clear a's errors.
+        app.apply(Action::Run(b));
+        wait(&mut app, |s| !s.is_config_running("b"));
+        assert_eq!(app.all_problems().len(), 1);
+        // Running a again replaces its own.
+        app.apply(Action::Run(a));
+        wait(&mut app, |s| !s.is_config_running("a"));
+        assert_eq!(app.all_problems().len(), 1);
+    }
+
+    #[test]
+    fn a_stopped_run_is_not_a_failure() {
+        let mut app = app();
+        let cmd = if cfg!(windows) { "echo up& ping -n 30 127.0.0.1 >NUL" } else { "echo up; sleep 30" };
+        let i = custom(&mut app, "slow", cmd);
+        app.apply(Action::Run(i));
+        wait(&mut app, |s| s.output.iter().any(|l| l.text.trim() == "up"));
+        app.apply(Action::StopConfig(i));
+        wait(&mut app, |s| !s.is_config_running("slow"));
+        let last = app.output.back().unwrap();
+        assert_eq!(last.text, "stopped");
+        assert!(!last.err);
+    }
+
+    #[test]
+    fn a_missing_program_says_what_to_install() {
+        let mut app = app();
+        let i = custom(&mut app, "tool", "hutaca-no-such-tool --version");
+        app.apply(Action::Run(i));
+        wait(&mut app, |s| !s.is_config_running("tool"));
+        let last = app.output.back().unwrap();
+        assert!(last.err);
+        assert!(last.text.contains("hutaca-no-such-tool isn't on PATH"), "{}", last.text);
+        assert!(app.missing_program_hint("ng").contains("npm install"));
+        assert!(app.missing_program_hint("dotnet").contains(".NET SDK"));
+    }
+
+    #[test]
+    fn keywords_are_not_looked_up() {
+        let mut app = app();
+        let file = example().join("backend/OneApi/Controllers/OrdersController.cs");
+        app.open_file(&file, None);
+        let line = app.docs[0].text.lines().position(|l| l.contains("var orders")).unwrap();
+        let col = app.docs[0].line_text(line).find("var").unwrap();
+        app.docs[0].cursor = (line, col);
+        app.apply(Action::GoToDefinition);
+        assert!(app.list.is_none());
+        assert!(app.status.as_ref().is_some_and(|(t, _)| t.contains("keyword")));
     }
 
     #[test]

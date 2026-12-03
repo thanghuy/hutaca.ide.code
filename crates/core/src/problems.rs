@@ -76,6 +76,12 @@ pub fn dedup(problems: &mut Vec<Problem>) {
     problems.retain(|p| seen.insert((p.path.clone(), p.line, p.column, p.code.clone(), p.message.clone())));
 }
 
+/// [`dedup`] for a list gathered from several sources.
+pub fn dedup_refs(problems: &mut Vec<&Problem>) {
+    let mut seen = std::collections::HashSet::new();
+    problems.retain(|p| seen.insert((&p.path, p.line, p.column, &p.code, &p.message)));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

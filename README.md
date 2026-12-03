@@ -13,10 +13,11 @@ IDE nhẹ viết bằng Rust, chỉ để **chạy và debug** web (Angular, Rea
   - ▷ Debug (F5): .NET qua **netcoredbg** (DAP), Angular/React qua **js-debug** (DAP, mở Chrome). Breakpoint (click lề trái hoặc F9), F10/F11/Shift+F11, call stack, biến (mở rộng được), Continue/Pause/Stop.
   - ■ Stop: dừng cả cây tiến trình (`dotnet watch`, `ng serve` đều sinh tiến trình con).
 - **Ctrl+F12: hàm nào gọi hàm này** (cũng Alt+Shift+H, hoặc chuột phải → *Show callers*). Dùng language server (call hierarchy) khi có, không thì tìm theo văn bản song song trên mọi file cùng họ ngôn ngữ, bỏ qua comment và chuỗi. Danh sách mở ngay cạnh, ↑/↓/Enter để nhảy.
-- **F12: tới định nghĩa** (LSP hoặc tìm văn bản).
-- Editor gọn: tô màu C#, TS/JS, HTML, CSS, JSON, SQL…; lưu Ctrl+S; mở nhanh Ctrl+P; tìm toàn workspace Ctrl+Shift+F; Explorer; Git (nhánh, file đổi); Terminal đơn giản (Ctrl+`).
+- **F12: tới định nghĩa** (LSP hoặc tìm văn bản). Từ khoá như `var` được bỏ qua.
+- Editor gọn: tô màu C#, TS/JS, HTML, CSS, JSON, SQL…; lưu Ctrl+S; tìm trong file Ctrl+F; mở nhanh Ctrl+P; tìm toàn workspace Ctrl+Shift+F; Explorer; Git (nhánh, file đổi); Terminal đơn giản (Ctrl+`). Breakpoint đi theo dòng code khi sửa; hỏi trước khi đóng tab hoặc thoát mà chưa lưu.
+- Cửa sổ nhỏ: bấm lại icon đang chọn ở thanh trái để ẩn/hiện khung bên.
 - Giao diện tiếng Việt / English (menu workspace), nhớ workspace, tab đang mở, breakpoint và cấu hình đang chọn.
-- macOS, Linux, Windows. Một file chạy ~10 MB, khởi động tức thì, vẽ bằng GPU (egui).
+- macOS, Linux, Windows. Một file chạy ~15 MB, khởi động tức thì, vẽ bằng GPU (egui).
 
 ## Cài và chạy
 
@@ -26,7 +27,7 @@ cargo run --release -p hutaca-ide -- path/to/workspace
 cargo run --release -p hutaca-ide -- examples/onetech
 ```
 
-Linux cần thêm: `libxkbcommon-x11-0`, `libgtk-3-0` (hộp chọn thư mục).
+Linux cần thêm `libxkbcommon-x11-0`. Hộp chọn thư mục dùng `xdg-desktop-portal`; không có thì gõ đường dẫn trong menu workspace.
 
 Debugger và language server (tùy chọn, không có vẫn Run được và Ctrl+F12 vẫn chạy bằng tìm văn bản):
 
@@ -57,7 +58,7 @@ Script tải **netcoredbg** và **js-debug** vào `~/.hutaca/tools`, và tùy ch
 | Ctrl+P | Mở nhanh file |
 | Ctrl+Shift+F | Tìm trong workspace |
 | Ctrl+S / Ctrl+W | Lưu / đóng tab |
-| Ctrl+O | Mở thư mục |
+| Ctrl+O | Mở thư mục (hoặc gõ đường dẫn trong menu workspace) |
 | Ctrl+` | Terminal |
 
 ## Cấu hình `.hutaca/launch.toml`

@@ -37,6 +37,11 @@ fn rel(app: &HutacaApp, path: &Path) -> String {
 impl HutacaApp {
     pub fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
+        if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.docs.iter().any(|d| d.is_dirty())
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.confirm_quit = true;
+        }
         self.on_focus_change(ctx.input(|i| i.focused));
         self.poll();
         self.shortcuts(&ctx);
@@ -113,6 +118,8 @@ impl HutacaApp {
             }
             if i.consume_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::F)) {
                 self.activity = Activity::Search;
+                self.sidebar_open = true;
+                self.focus_search = true;
             }
             // After Ctrl+Shift+F: a shortcut without Shift also matches with it.
             if i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::F)) {
@@ -176,6 +183,15 @@ impl HutacaApp {
                             a.push(Action::OpenFolderDialog);
                             ui.close();
                         }
+                        // Typed path: works where no folder dialog does (Linux without a desktop portal).
+                        let hint = self.l("or type a folder path, Enter", "hoặc gõ đường dẫn thư mục, Enter");
+                        let r =
+                            ui.add(TextEdit::singleline(&mut self.folder_input).hint_text(hint).desired_width(280.0));
+                        if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                            a.push(Action::OpenFolder(std::mem::take(&mut self.folder_input).into()));
+                            ui.close();
+                        }
+                        ui.separator();
                         if ui.button(self.l("Reload files and tools", "Tải lại file và công cụ")).clicked() {
                             a.push(Action::Reload);
                             ui.close();
@@ -221,7 +237,7 @@ impl HutacaApp {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    icons::inline(ui, Icon::Caret, theme::TEXT_WEAK, 12.0);
+                    icons::inline(ui, Icon::Caret, theme::TEXT_WEAK, 20.0);
                     let label = match self.configs.get(self.selected_config) {
                         Some(c) => format!("{} · {}          ", c.name, c.kind.label()),
                         None => self.l("No configuration          ", "Chưa có cấu hình          ").to_string(),
@@ -384,7 +400,7 @@ impl HutacaApp {
                 ];
                 let mut chosen = None;
                 for (act, icon, tip) in items {
-                    let selected = self.activity == act;
+                    let selected = self.activity == act && self.sidebar_open;
                     let color = if selected { theme::TEXT } else { theme::TEXT_WEAK };
                     let r = icons::button(ui, icon, color, 36.0, tip);
                     if selected {
@@ -399,16 +415,23 @@ impl HutacaApp {
                     }
                 }
                 if let Some(c) = chosen {
+                    // The active icon again hides the side bar, for a small window.
+                    self.sidebar_open = !(self.sidebar_open && self.activity == c);
                     self.activity = c;
                 }
             });
     }
 
     fn sidebar(&mut self, ui: &mut Ui) {
+        if !self.sidebar_open {
+            return;
+        }
         let mut a = Vec::new();
+        let width = ui.available_width();
         Panel::left("sidebar")
-            .default_size(320.0)
-            .min_size(220.0)
+            .default_size((width * 0.28).clamp(220.0, 320.0))
+            .min_size(200.0)
+            .max_size((width * 0.5).max(220.0))
             .resizable(true)
             .frame(
                 Frame::new()
@@ -640,16 +663,21 @@ impl HutacaApp {
     fn search_view(&mut self, ui: &mut Ui, a: &mut Vec<Action>) {
         section(ui, self.l("Search", "Tìm kiếm"));
         let hint = self.l("Find in files", "Tìm trong các file");
-        ui.horizontal(|ui| {
-            let r = ui.add(
-                TextEdit::singleline(&mut self.search.query).hint_text(hint).desired_width(ui.available_width() - 40.0),
-            );
+        let case_tip = self.l("Match case", "Phân biệt hoa thường");
+        // Right to left: the toggle first, then the field takes what is left,
+        // so the row never asks the panel to grow.
+        let row = vec2(ui.available_width(), ui.spacing().interact_size.y + 4.0);
+        ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+            ui.toggle_value(&mut self.search.case_sensitive, "Aa").on_hover_text(case_tip);
+            let r = ui
+                .add(TextEdit::singleline(&mut self.search.query).hint_text(hint).desired_width(ui.available_width()));
+            if std::mem::take(&mut self.focus_search) {
+                r.request_focus();
+            }
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 a.push(Action::Search);
                 r.request_focus();
             }
-            ui.toggle_value(&mut self.search.case_sensitive, "Aa")
-                .on_hover_text(self.l("Match case", "Phân biệt hoa thường"));
         });
         if let Some(q) = &self.search.searched {
             ui.label(
@@ -709,10 +737,12 @@ impl HutacaApp {
     fn bottom_panel(&mut self, ui: &mut Ui) {
         let mut a = Vec::new();
         let problems = self.all_problems().len();
+        let height = ui.available_height();
         Panel::bottom("bottom")
             .resizable(true)
-            .default_size(240.0)
+            .default_size((height * 0.28).clamp(110.0, 240.0))
             .min_size(80.0)
+            .max_size((height * 0.7).max(120.0))
             .frame(
                 Frame::new()
                     .fill(theme::BG_EDITOR)
@@ -720,13 +750,15 @@ impl HutacaApp {
                     .stroke(Stroke::new(1.0, theme::BORDER)),
             )
             .show(ui, |ui| {
+                // Keep the panel's size; with little output it would shrink to fit.
+                ui.set_min_height(ui.available_height());
                 ui.horizontal(|ui| {
                     for (tab, label) in [
                         (BottomTab::Output, self.l("Output", "Output").to_string()),
                         (BottomTab::Terminal, self.l("Terminal", "Terminal").to_string()),
                         (
                             BottomTab::Problems,
-                            if problems > 0 { format!("Problems  {problems}") } else { "Problems".into() },
+                            if problems > 0 { format!("Problems ({problems})") } else { "Problems".into() },
                         ),
                     ] {
                         let selected = self.bottom_tab == tab;
@@ -776,26 +808,23 @@ impl HutacaApp {
             ));
             return;
         }
-        let row_h = ui.text_style_height(&egui::TextStyle::Monospace);
-        ScrollArea::both().auto_shrink([false, false]).stick_to_bottom(true).show_rows(
+        // One label per row, exactly one text line high, so show_rows places them right.
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        let row_h = ui.fonts_mut(|f| f.row_height(&font));
+        ScrollArea::both().id_salt("output").auto_shrink([false, false]).stick_to_bottom(true).show_rows(
             ui,
             row_h,
             self.output.len(),
             |ui, range| {
                 for line in self.output.range(range) {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        if !line.source.is_empty() {
-                            ui.label(mono(format!("[{}]", line.source), theme::TEXT_FAINT));
-                        }
-                        ui.add(
-                            Label::new(mono(
-                                &line.text,
-                                if line.err { Color32::from_rgb(0xf0, 0x8a, 0x84) } else { theme::TEXT },
-                            ))
-                            .extend(),
-                        );
-                    });
+                    let mut job = egui::text::LayoutJob::default();
+                    let fmt = |color| egui::TextFormat::simple(font.clone(), color);
+                    if !line.source.is_empty() {
+                        job.append(&format!("[{}] ", line.source), 0.0, fmt(theme::TEXT_FAINT));
+                    }
+                    let color = if line.err { Color32::from_rgb(0xf0, 0x8a, 0x84) } else { theme::TEXT };
+                    job.append(&line.text, 0.0, fmt(color));
+                    ui.add(Label::new(job).extend());
                 }
             },
         );
@@ -832,6 +861,9 @@ impl HutacaApp {
                     .hint_text(hint)
                     .desired_width(f32::INFINITY),
             );
+            if std::mem::take(&mut self.focus_terminal) {
+                r.request_focus();
+            }
             if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                 a.push(Action::RunTerminal(std::mem::take(&mut self.terminal.input)));
                 r.request_focus();
@@ -851,7 +883,7 @@ impl HutacaApp {
             ui.label(mono(self.l("No problems.", "Không có lỗi."), theme::TEXT_WEAK));
             return;
         }
-        ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        ScrollArea::vertical().id_salt("problems").auto_shrink([false, false]).show(ui, |ui| {
             for p in problems {
                 let color = match p.severity {
                     Severity::Error => theme::RED,
@@ -1075,14 +1107,19 @@ impl HutacaApp {
                 ("Ctrl+F12", self.l("Who calls this function?", "Hàm nào gọi hàm này?")),
                 ("F12", self.l("Go to definition", "Đi tới định nghĩa")),
                 ("F9", self.l("Toggle breakpoint", "Bật/tắt breakpoint")),
-                ("Ctrl+Shift+F", self.l("Search in files", "Tìm trong file")),
+                ("Ctrl+F", self.l("Find in file", "Tìm trong file")),
+                ("Ctrl+Shift+F", self.l("Search in all files", "Tìm trong mọi file")),
             ];
-            egui::Grid::new("keys").num_columns(2).spacing(vec2(24.0, 6.0)).show(ui, |ui| {
-                for (k, t) in keys {
-                    ui.label(mono(k, theme::ACCENT));
-                    ui.label(RichText::new(t).color(theme::TEXT_WEAK));
-                    ui.end_row();
-                }
+            // A grid isn't centred by vertical_centered; give it a centred column of its own.
+            let w = 360.0_f32.min(ui.available_width());
+            ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
+                egui::Grid::new("keys").num_columns(2).spacing(vec2(24.0, 6.0)).show(ui, |ui| {
+                    for (k, t) in keys {
+                        ui.label(mono(k, theme::ACCENT));
+                        ui.label(RichText::new(t).color(theme::TEXT_WEAK));
+                        ui.end_row();
+                    }
+                });
             });
         });
     }
@@ -1093,6 +1130,66 @@ impl HutacaApp {
         self.list_popup(ctx);
         self.quick_open_popup(ctx);
         self.confirm_popup(ctx);
+        self.quit_popup(ctx);
+    }
+
+    fn quit_popup(&mut self, ctx: &egui::Context) {
+        if !self.confirm_quit {
+            return;
+        }
+        let dirty: Vec<String> = self.docs.iter().filter(|d| d.is_dirty()).map(|d| d.file_name()).collect();
+        let (title, save, discard, cancel) = match self.lang {
+            Lang::Vi => (format!("{} file chưa lưu. Lưu trước khi thoát?", dirty.len()), "Lưu hết", "Không lưu", "Huỷ"),
+            Lang::En => {
+                (format!("{} unsaved files. Save before quitting?", dirty.len()), "Save all", "Don't save", "Cancel")
+            }
+        };
+        let mut choice = None;
+        let modal = egui::Modal::new(Id::unique("confirm-quit")).show(ctx, |ui| {
+            ui.label(theme::strong(title, 15.0));
+            ui.add_space(6.0);
+            for name in &dirty {
+                ui.label(mono(name, theme::TEXT_WEAK));
+            }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if ui.button(save).clicked() {
+                    choice = Some(0);
+                }
+                if ui.button(discard).clicked() {
+                    choice = Some(1);
+                }
+                if ui.button(cancel).clicked() {
+                    choice = Some(2);
+                }
+            });
+        });
+        if modal.should_close() && choice.is_none() {
+            choice = Some(2);
+        }
+        match choice {
+            Some(0) => {
+                self.confirm_quit = false;
+                for i in 0..self.docs.len() {
+                    if self.docs[i].is_dirty() {
+                        self.active = Some(i);
+                        self.save_active();
+                    }
+                }
+                // A file that couldn't be saved keeps the window open (save_active showed why).
+                if self.docs.iter().all(|d| !d.is_dirty()) {
+                    self.allow_close = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+            Some(1) => {
+                self.confirm_quit = false;
+                self.allow_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Some(_) => self.confirm_quit = false,
+            None => {}
+        }
     }
 
     fn list_popup(&mut self, ctx: &egui::Context) {
@@ -1159,16 +1256,18 @@ impl HutacaApp {
                 let via = match list.via {
                     "LSP" => "language server",
                     _ => match self.lang {
-                        Lang::Vi => "tìm theo text (chưa có language server)",
+                        Lang::Vi => "tìm theo text (không có language server)",
                         Lang::En => "text search (no language server)",
                     },
                 };
                 ui.label(RichText::new(format!("{} · {via}", list.items.len())).color(theme::TEXT_WEAK).size(12.0));
                 if list.items.is_empty() {
                     ui.label(mono(
-                        match self.lang {
-                            Lang::Vi => "Không thấy chỗ nào gọi.",
-                            Lang::En => "No callers found.",
+                        match (self.lang, list.kind) {
+                            (Lang::Vi, ListKind::Callers) => "Không thấy chỗ nào gọi.",
+                            (Lang::En, ListKind::Callers) => "No callers found.",
+                            (Lang::Vi, _) => "Không thấy định nghĩa.",
+                            (Lang::En, _) => "No definition found.",
                         },
                         theme::TEXT_WEAK,
                     ));

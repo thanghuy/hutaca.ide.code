@@ -13,7 +13,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Icon vẽ bằng code (không cần ảnh, không lỗi font)
 - [x] Nhớ trạng thái: workspace, tab đang mở, breakpoint, cấu hình đang chọn, ngôn ngữ
 - [x] Dòng lệnh: `hutaca [THƯ MỤC] [FILE[:DÒNG]]…`, `--version`, `--help`
-- [x] CI: fmt, clippy, test trên Ubuntu, macOS, Windows; release theo tag `v*` (Linux, macOS x64/arm64, Windows)
+- [~] CI: fmt, clippy, test trên Ubuntu, macOS, Windows; release theo tag `v*` (Linux, macOS x64/arm64, Windows) — đã viết workflow, chưa chạy lần nào vì repo chưa lên GitHub
 
 ## 2. Giao diện (theo ảnh thiết kế)
 
@@ -26,6 +26,9 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Khung dưới: Output / Terminal / Problems (đếm lỗi), dòng gợi ý "Bấm ▶ Run hoặc Debug (F5)…"
 - [x] Màn hình chào khi chưa mở file / chưa mở thư mục
 - [x] So sánh với ảnh thiết kế bằng ảnh chụp tự động (Xvfb + xdotool)
+- [x] Cửa sổ nhỏ (760×480): khung bên ẩn được, khung bên và khung dưới co theo cửa sổ
+- [ ] Thanh tab cuộn ngang khi quá nhiều tab
+- [ ] Hiện ⌘ thay cho Ctrl trong chú thích phím trên macOS
 
 ## 3. Editor (tối thiểu, vì AI viết code)
 
@@ -34,7 +37,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Lề trái: số dòng, chấm breakpoint, mũi tên dòng đang dừng; tô nền dòng hiện tại / dòng debug
 - [x] Gạch chân lỗi (Problems), rê chuột xem nội dung
 - [x] Menu chuột phải: Show callers, Go to definition
-- [x] Hỏi trước khi đóng tab chưa lưu
+- [x] Hỏi trước khi đóng tab chưa lưu, và khi đóng cửa sổ còn file chưa lưu
 - [x] Mở nhanh Ctrl+P (fuzzy), tìm toàn workspace Ctrl+Shift+F (song song)
 - [x] Tìm trong file Ctrl+F (tô mọi kết quả, Enter/Shift+Enter, F3/Shift+F3, phân biệt hoa thường)
 - [ ] Thay thế trong file
@@ -62,6 +65,8 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Stop dừng cả cây tiến trình (process group + SIGTERM rồi SIGKILL; Windows `taskkill /T /F`)
 - [x] Lỗi build MSBuild và `tsc` → Problems + gạch chân trong editor, bỏ trùng
 - [x] Terminal đơn giản (chạy lệnh, `cd`, `clear`)
+- [x] Output: dòng đều nhau, luôn cuộn theo dòng mới, chương trình thiếu thì gợi ý cài gì (dotnet → .NET SDK, ng → npm install), Stop ghi "đã dừng" chứ không báo lỗi
+- [x] Lỗi build giữ riêng theo từng cấu hình (chạy cấu hình này không xoá lỗi của cấu hình kia)
 - [ ] Terminal thật (PTY) cho chương trình tương tác
 - [ ] Mở trình duyệt khi dev server sẵn sàng (chỉ Run; Debug đã tự mở)
 
@@ -83,14 +88,15 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 ## 7. Ngôn ngữ và nền tảng
 
 - [x] Tiếng Việt và English, đổi ngay trong app, mặc định theo `LANG`
-- [x] Linux (X11 + Wayland), macOS, Windows (build và test qua CI)
+- [x] Linux (X11 + Wayland): build, test, chạy và chụp màn hình
+- [~] macOS, Windows: code có nhánh riêng cho từng hệ (dừng cây tiến trình, PATH, phím ⌘), chờ CI chạy lần đầu
 - [x] Script cài debugger: `scripts/install-debuggers.sh` (macOS/Linux), `.ps1` (Windows)
 - [ ] Gói cài: `.dmg` ký số, `.msi`, AppImage/Flatpak
 
 ## 8. Kiểm tra
 
-- [x] Test đơn vị: rpc 5, core 31, runner 4, lsp 4, dap 3, app 11 (workspace mẫu `examples/onetech`: Ctrl+F12, F12, breakpoint, run + Problems, terminal, đóng tab chưa lưu)
+- [x] Test đơn vị: rpc 5, core 33, runner 4, lsp 4, dap 3, app 17 (workspace mẫu `examples/onetech`: Ctrl+F12, F12, từ khoá, breakpoint đi theo dòng, tìm trong file, run + Problems theo cấu hình, Stop, chương trình thiếu, terminal, đóng tab chưa lưu)
 - [x] Test với language server thật (`crates/lsp/tests/real_servers.rs`, tự bỏ qua khi máy không có)
 - [x] Workspace mẫu `examples/onetech` giống ảnh thiết kế (OneApi .NET, web-admin Angular, web-shop React)
-- [x] Ảnh chụp giao diện so với thiết kế (agent kiểm tra riêng)
+- [x] Ảnh chụp giao diện so với thiết kế (agent kiểm tra riêng; các lỗi nó tìm thấy đã sửa: khung tìm kiếm tự nở, Ctrl+Shift+F / Ctrl+` không nhận phím, Output lệch dòng và không cuộn theo, F12 báo sai thông điệp, Stop báo lỗi, chạy một cấu hình xoá lỗi của cấu hình khác, thoát mất file chưa lưu, Ctrl+O im lặng khi không có portal)
 - [ ] Test tích hợp với netcoredbg và js-debug thật trên CI
