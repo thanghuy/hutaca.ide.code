@@ -4,6 +4,7 @@ description = "A small Language Server Protocol client: call hierarchy, definiti
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 hutaca-rpc.workspace = true

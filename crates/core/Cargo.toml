@@ -4,6 +4,7 @@ description = "Workspace, run configurations, syntax tokens, callers search and 
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde.workspace = true

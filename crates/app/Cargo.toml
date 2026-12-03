@@ -4,6 +4,7 @@ description = "Hutaca IDE: a small, fast IDE to run and debug web and C# project
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 rust-version.workspace = true
 
 [[bin]]

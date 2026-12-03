@@ -4,6 +4,7 @@ description = "Content-Length framed JSON transport shared by the LSP and DAP cl
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde_json.workspace = true
