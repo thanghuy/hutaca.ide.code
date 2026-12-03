@@ -1198,8 +1198,7 @@ impl HutacaApp {
                     } else {
                         let (text, err) = if p.stopped {
                             (self.l("stopped", "đã dừng").to_string(), false)
-                        } else if code == Some(127) || (cfg!(windows) && code == Some(9009)) {
-                            let program = p.command.split_whitespace().next().unwrap_or("").to_string();
+                        } else if let Some(program) = missing_program(&p.command, &p.cwd, code) {
                             let hint = self.missing_program_hint(&program);
                             (format!("{} {code_text}. {hint}", self.l("exited with code", "kết thúc, mã")), true)
                         } else {
@@ -1626,6 +1625,31 @@ pub fn node_at<'a>(nodes: &'a mut [VarNode], path: &[usize]) -> Option<&'a mut V
 }
 
 /// Waits until something listens on the URL's host and port.
+/// The program a failed command couldn't start, if that is why it failed.
+/// Unix shells exit with 127. `cmd /C` exits with 1 and a message in the
+/// system's language, so on Windows the program is looked up on the PATH the
+/// command ran with.
+fn missing_program(command: &str, cwd: &Path, code: Option<i32>) -> Option<String> {
+    let program = command.split_whitespace().next()?.trim_matches('"').to_string();
+    let missing = match code {
+        Some(127) => true,
+        Some(0) | None => false,
+        Some(_) => {
+            // cmd's own commands aren't files on the PATH.
+            const CMD_BUILTINS: &[&str] = &[
+                "assoc", "call", "cd", "chdir", "cls", "copy", "date", "del", "dir", "echo", "erase", "exit", "for",
+                "ftype", "goto", "if", "md", "mkdir", "mklink", "move", "path", "pause", "popd", "prompt", "pushd",
+                "rd", "rem", "ren", "rename", "rmdir", "set", "setlocal", "shift", "start", "time", "title", "type",
+                "ver", "verify", "vol",
+            ];
+            cfg!(windows)
+                && !CMD_BUILTINS.contains(&program.to_ascii_lowercase().as_str())
+                && hutaca_core::util::which_in(&program, &hutaca_runner::path_for(cwd)).is_none()
+        }
+    };
+    missing.then_some(program)
+}
+
 fn wait_for_url(url: &str, within: Duration) -> bool {
     let rest = url.split("://").nth(1).unwrap_or(url);
     let host_port = rest.split('/').next().unwrap_or(rest);
@@ -1861,6 +1885,17 @@ mod tests {
         assert!(last.text.contains("hutaca-no-such-tool isn't on PATH"), "{}", last.text);
         assert!(app.missing_program_hint("ng").contains("npm install"));
         assert!(app.missing_program_hint("dotnet").contains(".NET SDK"));
+    }
+
+    #[test]
+    fn missing_programs_are_recognised() {
+        let cwd = example();
+        assert_eq!(missing_program("hutaca-no-such-tool -v", &cwd, Some(127)).as_deref(), Some("hutaca-no-such-tool"));
+        assert_eq!(missing_program("hutaca-no-such-tool", &cwd, Some(0)), None);
+        assert_eq!(missing_program("echo hi", &cwd, Some(1)), None, "a shell builtin that failed");
+        // cmd /C reports an unknown program with exit code 1.
+        let windows = missing_program("hutaca-no-such-tool", &cwd, Some(1));
+        assert_eq!(windows.is_some(), cfg!(windows));
     }
 
     #[test]

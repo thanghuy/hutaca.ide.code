@@ -95,7 +95,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 
 ## 8. Kiểm tra
 
-- [x] Test đơn vị: rpc 5, core 33, runner 4, lsp 4, dap 3, app 17 (workspace mẫu `examples/onetech`: Ctrl+F12, F12, từ khoá, breakpoint đi theo dòng, tìm trong file, run + Problems theo cấu hình, Stop, chương trình thiếu, terminal, đóng tab chưa lưu)
+- [x] Test đơn vị: rpc 5, core 33, runner 4, lsp 4, dap 3, app 18 (workspace mẫu `examples/onetech`: Ctrl+F12, F12, từ khoá, breakpoint đi theo dòng, tìm trong file, run + Problems theo cấu hình, Stop, chương trình thiếu, terminal, đóng tab chưa lưu)
 - [x] Test với language server thật (`crates/lsp/tests/real_servers.rs`, tự bỏ qua khi máy không có)
 - [x] Workspace mẫu `examples/onetech` giống ảnh thiết kế (OneApi .NET, web-admin Angular, web-shop React)
 - [x] Ảnh chụp giao diện so với thiết kế (agent kiểm tra riêng; các lỗi nó tìm thấy đã sửa: khung tìm kiếm tự nở, Ctrl+Shift+F / Ctrl+` không nhận phím, Output lệch dòng và không cuộn theo, F12 báo sai thông điệp, Stop báo lỗi, chạy một cấu hình xoá lỗi của cấu hình khác, thoát mất file chưa lưu, Ctrl+O im lặng khi không có portal)
