@@ -1,0 +1,3 @@
+/target
+**/*.hutaca-tmp
+.DS_Store

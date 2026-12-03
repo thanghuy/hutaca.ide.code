@@ -1,0 +1,1594 @@
+//! The application state and everything the user can do with it. Drawing
+//! lives in `ui.rs`; it only reads this state and queues [`Action`]s, which
+//! are applied after the frame is drawn.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::{Receiver, Sender, unbounded};
+use hutaca_core::callers::{self, CallSite};
+use hutaca_core::config::{self, ConfigSource};
+use hutaca_core::git::GitStatus;
+use hutaca_core::lang::Family;
+use hutaca_core::search::SearchHit;
+use hutaca_core::workspace::{self, TreeNode};
+use hutaca_core::{ConfigKind, Language, Problem, RunConfig, problems};
+use hutaca_dap::{DapEvent, DebugSession, LaunchPlan, SessionEvent, StackFrame, Variable};
+use hutaca_lsp::{LspClient, LspEvent};
+use hutaca_runner::{ProcessId, RunEvent, RunSpec, RunningProcess, Stream};
+use serde::{Deserialize, Serialize};
+
+use crate::editor::Document;
+
+pub const MAX_OUTPUT_LINES: usize = 20_000;
+const LSP_SYNC_DELAY: Duration = Duration::from_millis(300);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Lang {
+    #[default]
+    En,
+    Vi,
+}
+
+impl Lang {
+    pub fn from_env() -> Self {
+        let vars = ["LC_ALL", "LC_MESSAGES", "LANG"];
+        let vi = vars.iter().filter_map(|v| std::env::var(v).ok()).any(|v| v.to_lowercase().starts_with("vi"));
+        if vi { Lang::Vi } else { Lang::En }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Activity {
+    Explorer,
+    Search,
+    Run,
+    Git,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BottomTab {
+    Output,
+    Terminal,
+    Problems,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcKind {
+    Run,
+    Build,
+    Terminal,
+}
+
+pub struct Proc {
+    pub handle: RunningProcess,
+    pub config: String,
+    pub kind: ProcKind,
+    pub cwd: PathBuf,
+}
+
+#[derive(Clone, Debug)]
+pub struct OutLine {
+    pub source: Arc<str>,
+    pub text: String,
+    pub err: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListKind {
+    Callers,
+    Definitions,
+}
+
+pub struct ListPopup {
+    pub kind: ListKind,
+    pub symbol: String,
+    pub items: Vec<CallSite>,
+    pub loading: bool,
+    /// "LSP" or "text"
+    pub via: &'static str,
+    pub error: Option<String>,
+    pub selected: usize,
+}
+
+pub struct QuickOpen {
+    pub query: String,
+    pub selected: usize,
+}
+
+#[derive(Default)]
+pub struct SearchState {
+    pub query: String,
+    pub case_sensitive: bool,
+    pub hits: Vec<SearchHit>,
+    pub searched: Option<String>,
+}
+
+pub struct TerminalState {
+    pub input: String,
+    pub lines: VecDeque<OutLine>,
+    pub cwd: PathBuf,
+    pub running: Option<ProcessId>,
+    pub history: Vec<String>,
+}
+
+pub struct VarNode {
+    pub var: Variable,
+    pub children: Option<Vec<VarNode>>,
+    pub loading: bool,
+}
+
+pub struct Stopped {
+    pub client: usize,
+    pub thread_id: i64,
+    pub reason: String,
+}
+
+pub struct DebugState {
+    pub session: Option<DebugSession>,
+    pub name: String,
+    pub starting: bool,
+    pub stopped: Option<Stopped>,
+    pub frames: Vec<StackFrame>,
+    pub selected_frame: usize,
+    pub scopes: Vec<VarNode>,
+}
+
+pub enum LspSlot {
+    Starting,
+    Ready(Arc<LspClient>),
+    Missing,
+    Failed(String),
+}
+
+/// Results from worker threads.
+pub enum Job {
+    Scanned { root: PathBuf, files: Vec<PathBuf> },
+    LspStarted { family: Family, result: Result<Arc<LspClient>, String> },
+    List { kind: ListKind, symbol: String, result: Result<Vec<CallSite>, String>, via: &'static str },
+    Search { query: String, hits: Vec<SearchHit> },
+    Git(Option<GitStatus>),
+    DebugStarted { name: String, result: Result<DebugSession, String> },
+    Frames { result: Result<Vec<StackFrame>, String> },
+    Variables { path: Vec<usize>, result: Result<Vec<Variable>, String> },
+}
+
+/// What the UI asked for during a frame.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    OpenFile(PathBuf, Option<(usize, usize)>),
+    ActivateTab(usize),
+    CloseTab(usize),
+    ForceCloseTab(usize),
+    SelectConfig(usize),
+    Run(usize),
+    Debug(usize),
+    StopConfig(usize),
+    StopAll,
+    Continue,
+    StepOver,
+    StepInto,
+    StepOut,
+    Pause,
+    ToggleBreakpoint(PathBuf, usize),
+    RemoveBreakpoint(PathBuf, usize),
+    ShowCallers,
+    GoToDefinition,
+    OpenFolderDialog,
+    Reload,
+    EditLaunchFile,
+    SetLang(Lang),
+    SelectFrame(usize),
+    ExpandVariable(Vec<usize>),
+    Search,
+    ClearOutput,
+    RunTerminal(String),
+    StopTerminal,
+    SaveActive,
+    QuickOpen,
+    ShowBottom(BottomTab),
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Persisted {
+    root: Option<PathBuf>,
+    lang: Option<Lang>,
+    selected_config: Option<String>,
+    breakpoints: Vec<(PathBuf, Vec<usize>)>,
+    open_files: Vec<PathBuf>,
+}
+
+pub struct HutacaApp {
+    pub lang: Lang,
+    pub root: Option<PathBuf>,
+    pub files: Vec<PathBuf>,
+    pub rel_files: Vec<String>,
+    pub tree: Option<TreeNode>,
+    pub configs: Vec<RunConfig>,
+    pub config_source: ConfigSource,
+    pub config_error: Option<String>,
+    pub selected_config: usize,
+    pub activity: Activity,
+    pub docs: Vec<Document>,
+    pub active: Option<usize>,
+    pub bottom_tab: BottomTab,
+    pub output: VecDeque<OutLine>,
+    pub procs: HashMap<ProcessId, Proc>,
+    next_pid: ProcessId,
+    pub build_problems: Vec<Problem>,
+    pub lsp_problems: HashMap<PathBuf, Vec<Problem>>,
+    pub lsp: HashMap<Family, LspSlot>,
+    pub debug: Option<DebugState>,
+    pending_debug: Option<(ProcessId, RunConfig, hutaca_dap::AdapterSpec)>,
+    pub breakpoints: BTreeMap<PathBuf, BTreeSet<usize>>,
+    pub list: Option<ListPopup>,
+    pub quick_open: Option<QuickOpen>,
+    pub confirm_close: Option<usize>,
+    pub search: SearchState,
+    pub terminal: TerminalState,
+    pub git: Option<GitStatus>,
+    pub status: Option<(String, Instant)>,
+    pub actions: Vec<Action>,
+    pub expanded: BTreeSet<PathBuf>,
+    pub netcoredbg: Option<hutaca_dap::AdapterSpec>,
+    pub js_debug: Option<hutaca_dap::AdapterSpec>,
+    waker: Arc<dyn Fn() + Send + Sync>,
+    run_tx: Sender<RunEvent>,
+    run_rx: Receiver<RunEvent>,
+    lsp_tx: Sender<LspEvent>,
+    lsp_rx: Receiver<LspEvent>,
+    job_tx: Sender<Job>,
+    job_rx: Receiver<Job>,
+    debug_tx: Sender<SessionEvent>,
+    debug_rx: Receiver<SessionEvent>,
+    focused: bool,
+}
+
+const STORAGE_KEY: &str = "hutaca-state";
+
+impl HutacaApp {
+    /// `files` are opened after the folder; `path:line` jumps to the line.
+    pub fn new(cc: &eframe::CreationContext<'_>, folder: Option<PathBuf>, files: Vec<String>) -> Self {
+        crate::theme::apply(&cc.egui_ctx);
+        let ctx = cc.egui_ctx.clone();
+        let persisted: Persisted = cc.storage.and_then(|s| eframe::get_value(s, STORAGE_KEY)).unwrap_or_default();
+        let mut app = Self::with_waker(Arc::new(move || ctx.request_repaint()));
+        let explicit = !files.is_empty();
+        app.apply_persisted(persisted, folder, explicit);
+        for f in files {
+            let (path, line) = split_line_suffix(&f);
+            let path = app.root.as_ref().filter(|_| path.is_relative()).map_or(path.clone(), |r| r.join(&path));
+            app.open_file(&path, line.map(|l| (l.saturating_sub(1), 0)));
+        }
+        app
+    }
+
+    /// The state without a window (tests drive it this way).
+    pub fn with_waker(waker: Arc<dyn Fn() + Send + Sync>) -> Self {
+        let (run_tx, run_rx) = unbounded();
+        let (lsp_tx, lsp_rx) = unbounded();
+        let (job_tx, job_rx) = unbounded();
+        let (debug_tx, debug_rx) = unbounded();
+        Self {
+            lang: Lang::from_env(),
+            root: None,
+            files: Vec::new(),
+            rel_files: Vec::new(),
+            tree: None,
+            configs: Vec::new(),
+            config_source: ConfigSource::Detected,
+            config_error: None,
+            selected_config: 0,
+            activity: Activity::Run,
+            docs: Vec::new(),
+            active: None,
+            bottom_tab: BottomTab::Output,
+            output: VecDeque::new(),
+            procs: HashMap::new(),
+            next_pid: 1,
+            build_problems: Vec::new(),
+            lsp_problems: HashMap::new(),
+            lsp: HashMap::new(),
+            debug: None,
+            pending_debug: None,
+            breakpoints: BTreeMap::new(),
+            list: None,
+            quick_open: None,
+            confirm_close: None,
+            search: SearchState::default(),
+            terminal: TerminalState {
+                input: String::new(),
+                lines: VecDeque::new(),
+                cwd: std::env::current_dir().unwrap_or_default(),
+                running: None,
+                history: Vec::new(),
+            },
+            git: None,
+            status: None,
+            actions: Vec::new(),
+            expanded: BTreeSet::new(),
+            netcoredbg: hutaca_dap::find_netcoredbg(),
+            js_debug: hutaca_dap::find_js_debug(),
+            waker,
+            run_tx,
+            run_rx,
+            lsp_tx,
+            lsp_rx,
+            job_tx,
+            job_rx,
+            debug_tx,
+            debug_rx,
+            focused: true,
+        }
+    }
+
+    fn apply_persisted(&mut self, p: Persisted, folder: Option<PathBuf>, skip_files: bool) {
+        if let Some(lang) = p.lang {
+            self.lang = lang;
+        }
+        for (path, lines) in p.breakpoints {
+            self.breakpoints.insert(path, lines.into_iter().collect());
+        }
+        let same_root = folder.is_none() || folder == p.root;
+        if let Some(root) = folder.or(p.root).filter(|r| r.is_dir()) {
+            self.open_folder(root);
+            if let Some(name) = p.selected_config
+                && let Some(i) = self.configs.iter().position(|c| c.name == name)
+            {
+                self.selected_config = i;
+            }
+            if same_root && !skip_files {
+                for f in p.open_files.into_iter().filter(|f| f.is_file()) {
+                    self.open_file(&f, None);
+                }
+            }
+        }
+    }
+
+    /// Picks `en` or `vi` for the interface language.
+    pub fn l<'a>(&self, en: &'a str, vi: &'a str) -> &'a str {
+        match self.lang {
+            Lang::En => en,
+            Lang::Vi => vi,
+        }
+    }
+
+    pub fn toast(&mut self, text: impl Into<String>) {
+        self.status = Some((text.into(), Instant::now()));
+    }
+
+    fn info(&mut self, source: &str, text: impl Into<String>) {
+        self.push_output(OutLine { source: source.into(), text: text.into(), err: false });
+    }
+
+    fn error(&mut self, source: &str, text: impl Into<String>) {
+        self.push_output(OutLine { source: source.into(), text: text.into(), err: true });
+    }
+
+    fn push_output(&mut self, line: OutLine) {
+        if self.output.len() >= MAX_OUTPUT_LINES {
+            self.output.pop_front();
+        }
+        self.output.push_back(line);
+    }
+
+    fn spawn_job(&self, f: impl FnOnce() -> Job + Send + 'static) {
+        let tx = self.job_tx.clone();
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+            waker();
+        });
+    }
+
+    // ----- Workspace -------------------------------------------------------
+
+    pub fn open_folder(&mut self, root: PathBuf) {
+        let root = root.canonicalize().unwrap_or(root);
+        if self.root.as_ref() != Some(&root) {
+            self.stop_all();
+            self.docs.clear();
+            self.active = None;
+            for slot in self.lsp.drain().map(|(_, s)| s) {
+                if let LspSlot::Ready(c) = slot {
+                    std::thread::spawn(move || c.shutdown());
+                }
+            }
+            self.lsp_problems.clear();
+            self.build_problems.clear();
+            self.terminal.cwd = root.clone();
+            self.selected_config = 0;
+        }
+        self.root = Some(root.clone());
+        let files = workspace::scan_files(&root);
+        self.set_files(&root, files);
+        self.refresh_git();
+    }
+
+    fn set_files(&mut self, root: &Path, files: Vec<PathBuf>) {
+        self.rel_files = files.iter().map(|f| workspace::display_path(root, f)).collect();
+        self.tree = Some(workspace::build_tree(root, &files));
+        let previous = self.configs.get(self.selected_config).map(|c| c.name.clone());
+        match config::load(root, &files) {
+            Ok((configs, source)) => {
+                self.configs = configs;
+                self.config_source = source;
+                self.config_error = None;
+            }
+            Err(e) => {
+                self.config_error = Some(e);
+                self.configs.clear();
+            }
+        }
+        self.selected_config = previous
+            .and_then(|n| self.configs.iter().position(|c| c.name == n))
+            .unwrap_or(0)
+            .min(self.configs.len().saturating_sub(1));
+        self.files = files;
+    }
+
+    pub fn rescan(&self) {
+        if let Some(root) = self.root.clone() {
+            self.spawn_job(move || Job::Scanned { files: workspace::scan_files(&root), root });
+        }
+    }
+
+    pub fn refresh_git(&self) {
+        if let Some(root) = self.root.clone() {
+            self.spawn_job(move || Job::Git(hutaca_core::git::status(&root)));
+        }
+    }
+
+    pub fn workspace_name(&self) -> String {
+        self.root
+            .as_ref()
+            .and_then(|r| r.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| self.l("No folder", "Chưa mở thư mục").to_string())
+    }
+
+    // ----- Files -------------------------------------------------------------
+
+    pub fn open_file(&mut self, path: &Path, goto: Option<(usize, usize)>) {
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let index = match self.docs.iter().position(|d| d.path == path) {
+            Some(i) => i,
+            None => match Document::open(&path) {
+                Ok(doc) => {
+                    self.docs.push(doc);
+                    let i = self.docs.len() - 1;
+                    self.lsp_open(i);
+                    i
+                }
+                Err(e) => {
+                    self.toast(format!("{}: {e}", path.display()));
+                    return;
+                }
+            },
+        };
+        self.active = Some(index);
+        if let Some(g) = goto {
+            self.docs[index].goto = Some(g);
+        }
+    }
+
+    pub fn active_doc(&self) -> Option<&Document> {
+        self.active.and_then(|i| self.docs.get(i))
+    }
+
+    pub fn save_active(&mut self) {
+        let Some(i) = self.active else { return };
+        let doc = &mut self.docs[i];
+        match doc.save() {
+            Ok(()) => {
+                let path = doc.path.clone();
+                let name = doc.file_name();
+                if let Some(c) = self.lsp_client(Language::from_path(&path).family()) {
+                    self.flush_lsp(i, &c);
+                    let _ = c.did_save(&path);
+                }
+                self.toast(format!("{} {name}", self.l("Saved", "Đã lưu")));
+                if path.ends_with(config::LAUNCH_FILE)
+                    || path.file_name().is_some_and(|n| n == "package.json" || n.to_string_lossy().ends_with(".csproj"))
+                {
+                    self.rescan();
+                }
+                self.refresh_git();
+            }
+            Err(e) => self.toast(format!("{}: {e}", self.l("Can't save", "Không lưu được"))),
+        }
+    }
+
+    pub fn close_tab(&mut self, i: usize, force: bool) {
+        if i >= self.docs.len() {
+            return;
+        }
+        if !force && self.docs[i].is_dirty() {
+            self.confirm_close = Some(i);
+            return;
+        }
+        let doc = self.docs.remove(i);
+        if let Some(c) = self.lsp_client(doc.lang.family()) {
+            let _ = c.did_close(&doc.path);
+        }
+        self.active = match self.active {
+            _ if self.docs.is_empty() => None,
+            Some(a) if a > i => Some(a - 1),
+            Some(a) if a == i => Some(i.min(self.docs.len() - 1)),
+            other => other,
+        };
+    }
+
+    // ----- Language servers ------------------------------------------------
+
+    fn lsp_client(&self, family: Family) -> Option<Arc<LspClient>> {
+        match self.lsp.get(&family) {
+            Some(LspSlot::Ready(c)) if c.is_alive() => Some(c.clone()),
+            _ => None,
+        }
+    }
+
+    fn lsp_open(&mut self, doc_index: usize) {
+        let family = self.docs[doc_index].lang.family();
+        if family == Family::Other {
+            return;
+        }
+        if let Some(c) = self.lsp_client(family) {
+            let d = &mut self.docs[doc_index];
+            let _ = c.did_open(&d.path, d.lang.lsp_id(), &d.text);
+            d.lsp_revision = d.revision;
+            return;
+        }
+        if self.lsp.contains_key(&family) {
+            return;
+        }
+        let Some(root) = self.root.clone() else { return };
+        match hutaca_lsp::find_server(family, &root) {
+            None => {
+                self.lsp.insert(family, LspSlot::Missing);
+            }
+            Some(spec) => {
+                self.lsp.insert(family, LspSlot::Starting);
+                let (events, waker) = (self.lsp_tx.clone(), self.waker.clone());
+                self.spawn_job(move || Job::LspStarted {
+                    family,
+                    result: LspClient::start(&spec, &root, events, waker).map(Arc::new).map_err(|e| e.to_string()),
+                });
+            }
+        }
+    }
+
+    fn flush_lsp(&mut self, i: usize, client: &LspClient) {
+        let d = &mut self.docs[i];
+        if d.lsp_revision != d.revision {
+            if client.is_open(&d.path) {
+                let _ = client.did_change(&d.path, &d.text);
+            } else {
+                let _ = client.did_open(&d.path, d.lang.lsp_id(), &d.text);
+            }
+            d.lsp_revision = d.revision;
+        }
+    }
+
+    /// Sends edits to the language server once typing pauses.
+    fn sync_lsp(&mut self) {
+        for i in 0..self.docs.len() {
+            let d = &self.docs[i];
+            if d.lsp_revision == d.revision || d.last_edit.is_some_and(|t| t.elapsed() < LSP_SYNC_DELAY) {
+                continue;
+            }
+            if let Some(c) = self.lsp_client(d.lang.family()) {
+                self.flush_lsp(i, &c);
+            }
+        }
+    }
+
+    pub fn lsp_label(&self, family: Family) -> Option<(String, bool)> {
+        let slot = self.lsp.get(&family)?;
+        Some(match slot {
+            LspSlot::Starting => (self.l("starting…", "đang khởi động…").to_string(), false),
+            LspSlot::Ready(c) => (c.name.clone(), c.is_alive()),
+            LspSlot::Missing => (
+                self.l("no language server (text search)", "chưa có language server (tìm theo text)").to_string(),
+                false,
+            ),
+            LspSlot::Failed(e) => (e.clone(), false),
+        })
+    }
+
+    // ----- Callers and definitions (Ctrl+F12, F12) ----------------------
+
+    /// Unsaved editor text wins over the file on disk.
+    fn reader(&self) -> impl Fn(&Path) -> Option<String> + Send + Sync + 'static {
+        let open: HashMap<PathBuf, String> = self.docs.iter().map(|d| (d.path.clone(), d.text.clone())).collect();
+        move |p: &Path| open.get(p).cloned().or_else(|| std::fs::read_to_string(p).ok())
+    }
+
+    pub fn find_symbol(&mut self, kind: ListKind) {
+        let Some(i) = self.active else { return };
+        if let Some(c) = self.lsp_client(self.docs[i].lang.family()) {
+            self.flush_lsp(i, &c);
+        }
+        let doc = &self.docs[i];
+        let offset = doc.cursor_offset();
+        let Some((symbol, range)) = hutaca_core::text::word_at(&doc.text, offset) else {
+            self.toast(self.l("Put the cursor on a function name", "Đặt con trỏ vào tên hàm"));
+            return;
+        };
+        let index = hutaca_core::LineIndex::new(&doc.text);
+        let (line, column) = index.position(&doc.text, range.start);
+        let line_text = doc.line_text(line).to_string();
+        let path = doc.path.clone();
+        let family = doc.lang.family();
+        let files = callers::same_family(&self.files, family);
+        let mut files = if files.is_empty() { self.files.clone() } else { files };
+        if !files.contains(&path) {
+            files.push(path.clone());
+        }
+        let client = self.lsp_client(family);
+        let read = self.reader();
+        self.list = Some(ListPopup {
+            kind,
+            symbol: symbol.clone(),
+            items: Vec::new(),
+            loading: true,
+            via: "",
+            error: None,
+            selected: 0,
+        });
+        self.spawn_job(move || {
+            let timeout = Duration::from_secs(15);
+            if let Some(client) = client {
+                let answer = match kind {
+                    ListKind::Callers if client.supports_call_hierarchy() => {
+                        Some(client.incoming_calls(&path, line, column, &line_text, &read, timeout))
+                    }
+                    ListKind::Definitions => Some(client.definition(&path, line, column, &line_text, &read, timeout)),
+                    _ => None,
+                };
+                if let Some(Ok(items)) = answer
+                    && !items.is_empty()
+                {
+                    return Job::List { kind, symbol, result: Ok(items), via: "LSP" };
+                }
+            }
+            let items = match kind {
+                ListKind::Callers => callers::find_callers(&files, &symbol, &read),
+                ListKind::Definitions => callers::find_definitions(&files, &symbol, &read),
+            };
+            Job::List { kind, symbol, result: Ok(items), via: "text" }
+        });
+    }
+
+    // ----- Running -----------------------------------------------------------
+
+    pub fn is_config_running(&self, name: &str) -> bool {
+        self.procs.values().any(|p| p.config == name && p.kind != ProcKind::Terminal)
+            || self.debug.as_ref().is_some_and(|d| d.name == name)
+    }
+
+    fn spawn_process(
+        &mut self,
+        name: &str,
+        command: &str,
+        cwd: PathBuf,
+        env: BTreeMap<String, String>,
+        kind: ProcKind,
+    ) -> Option<ProcessId> {
+        let id = self.next_pid;
+        self.next_pid += 1;
+        let spec = RunSpec { id, name: name.to_string(), command: command.to_string(), cwd: cwd.clone(), env };
+        match hutaca_runner::spawn(&spec, self.run_tx.clone(), self.waker.clone()) {
+            Ok(handle) => {
+                if kind != ProcKind::Terminal {
+                    self.info(name, format!("$ {command}"));
+                }
+                self.procs.insert(id, Proc { handle, config: name.to_string(), kind, cwd });
+                Some(id)
+            }
+            Err(e) => {
+                self.error(name, format!("{command}: {e}"));
+                None
+            }
+        }
+    }
+
+    pub fn run_config(&mut self, index: usize) {
+        let Some(config) = self.configs.get(index).cloned() else { return };
+        let Some(root) = self.root.clone() else { return };
+        if config.kind == ConfigKind::Compound {
+            for member in &config.members {
+                if let Some(i) = self.configs.iter().position(|c| &c.name == member && c.kind != ConfigKind::Compound) {
+                    self.run_config(i);
+                }
+            }
+            return;
+        }
+        if self.procs.values().any(|p| p.config == config.name && p.kind == ProcKind::Run) {
+            self.toast(format!("{} {}", config.name, self.l("is already running", "đang chạy rồi")));
+            return;
+        }
+        self.build_problems.retain(|p| !p.path.starts_with(config.cwd_in(&root)));
+        self.bottom_tab = BottomTab::Output;
+        self.spawn_process(&config.name, &config.command, config.cwd_in(&root), config.env.clone(), ProcKind::Run);
+    }
+
+    pub fn stop_config(&mut self, index: usize) {
+        let Some(config) = self.configs.get(index).cloned() else { return };
+        let names: Vec<String> =
+            if config.kind == ConfigKind::Compound { config.members.clone() } else { vec![config.name.clone()] };
+        for p in self.procs.values().filter(|p| names.contains(&p.config) && p.kind != ProcKind::Terminal) {
+            p.handle.stop(Duration::from_secs(3));
+        }
+        if self.debug.as_ref().is_some_and(|d| names.contains(&d.name) || d.name == config.name) {
+            self.stop_debug();
+        }
+        if self.pending_debug.as_ref().is_some_and(|(_, c, _)| names.contains(&c.name)) {
+            self.pending_debug = None;
+        }
+    }
+
+    pub fn stop_all(&mut self) {
+        for p in self.procs.values() {
+            p.handle.stop(Duration::from_secs(3));
+        }
+        self.pending_debug = None;
+        self.stop_debug();
+    }
+
+    pub fn run_terminal(&mut self, command: String) {
+        let command = command.trim().to_string();
+        if command.is_empty() {
+            return;
+        }
+        self.terminal.history.push(command.clone());
+        let prompt =
+            OutLine { source: "".into(), text: format!("{} $ {command}", self.terminal.cwd.display()), err: false };
+        self.terminal.lines.push_back(prompt);
+        if let Some(dir) = command.strip_prefix("cd ").map(str::trim) {
+            let target = if Path::new(dir).is_absolute() { PathBuf::from(dir) } else { self.terminal.cwd.join(dir) };
+            match target.canonicalize() {
+                Ok(p) if p.is_dir() => self.terminal.cwd = p,
+                _ => self.terminal.lines.push_back(OutLine {
+                    source: "".into(),
+                    text: format!("cd: {dir}: no such folder"),
+                    err: true,
+                }),
+            }
+            return;
+        }
+        if command == "clear" || command == "cls" {
+            self.terminal.lines.clear();
+            return;
+        }
+        let cwd = self.terminal.cwd.clone();
+        self.terminal.running = self.spawn_process("terminal", &command, cwd, BTreeMap::new(), ProcKind::Terminal);
+    }
+
+    // ----- Debugging ---------------------------------------------------------
+
+    pub fn start_debug(&mut self, index: usize) {
+        if let Some(d) = &self.debug {
+            if d.stopped.is_some() {
+                self.debug_continue();
+            } else {
+                self.toast(self.l("A debug session is already running", "Đang có phiên debug"));
+            }
+            return;
+        }
+        let Some(config) = self.configs.get(index).cloned() else { return };
+        let Some(root) = self.root.clone() else { return };
+        self.bottom_tab = BottomTab::Output;
+        match config.kind {
+            ConfigKind::Compound => {
+                // Debug the first .NET member, run the others.
+                let mut debugged = false;
+                for member in config.members.clone() {
+                    let Some(i) = self.configs.iter().position(|c| c.name == member) else { continue };
+                    if !debugged && self.configs[i].kind == ConfigKind::DotNet {
+                        self.start_debug(i);
+                        debugged = true;
+                    } else {
+                        self.run_config(i);
+                    }
+                }
+                if !debugged {
+                    self.toast(self.l("Nothing to debug in this compound", "Không có gì để debug trong cấu hình này"));
+                }
+            }
+            ConfigKind::DotNet => {
+                let Some(adapter) = self.netcoredbg.clone().or_else(hutaca_dap::find_netcoredbg) else {
+                    self.error("debug", self.l(
+                        "netcoredbg not found. Install it (scripts/install-debuggers.sh or .ps1) or put it on PATH.",
+                        "Không tìm thấy netcoredbg. Cài bằng scripts/install-debuggers.sh (hoặc .ps1) hoặc thêm vào PATH.",
+                    ).to_string());
+                    return;
+                };
+                let project = config.debug.as_ref().and_then(|d| d.project.clone()).unwrap_or_default();
+                let build = if project.is_empty() {
+                    "dotnet build -c Debug".to_string()
+                } else {
+                    format!("dotnet build \"{project}\" -c Debug")
+                };
+                let name = format!("{} (build)", config.name);
+                if let Some(pid) = self.spawn_process(&name, &build, root, BTreeMap::new(), ProcKind::Build) {
+                    self.build_problems.clear();
+                    self.debug = Some(DebugState::starting(&config.name));
+                    self.pending_debug = Some((pid, config, adapter));
+                }
+            }
+            kind if kind.is_web() => {
+                let Some(adapter) = self.js_debug.clone().or_else(hutaca_dap::find_js_debug) else {
+                    self.error("debug", self.l(
+                        "js-debug not found. Install it with scripts/install-debuggers.sh (or .ps1), or set HUTACA_JS_DEBUG to dapDebugServer.js.",
+                        "Không tìm thấy js-debug. Cài bằng scripts/install-debuggers.sh (hoặc .ps1), hoặc đặt HUTACA_JS_DEBUG trỏ tới dapDebugServer.js.",
+                    ).to_string());
+                    return;
+                };
+                if !self.procs.values().any(|p| p.config == config.name && p.kind == ProcKind::Run) {
+                    self.run_config(index);
+                }
+                let url =
+                    config.debug.as_ref().and_then(|d| d.url.clone()).unwrap_or_else(|| "http://localhost:4200".into());
+                let web_root = root
+                    .join(config.debug.as_ref().and_then(|d| d.web_root.clone()).unwrap_or_else(|| config.cwd.clone()));
+                let plan = LaunchPlan {
+                    adapter,
+                    cwd: web_root.clone(),
+                    request: "launch".into(),
+                    arguments: hutaca_dap::js_debug_launch(&config.name, &url, &web_root),
+                    breakpoints: self.breakpoint_lines(),
+                };
+                self.debug = Some(DebugState::starting(&config.name));
+                self.info("debug", format!("{} {url}…", self.l("Waiting for", "Đang chờ")));
+                let (events, waker, name) = (self.debug_tx.clone(), self.waker.clone(), config.name.clone());
+                self.spawn_job(move || {
+                    if !wait_for_url(&url, Duration::from_secs(180)) {
+                        return Job::DebugStarted {
+                            name,
+                            result: Err(format!("{url} didn't respond within 3 minutes")),
+                        };
+                    }
+                    Job::DebugStarted { name, result: DebugSession::start(plan, events, waker) }
+                });
+            }
+            _ => self.toast(self.l("This configuration has no debugger", "Cấu hình này không có debugger")),
+        }
+    }
+
+    fn breakpoint_lines(&self) -> BTreeMap<PathBuf, Vec<usize>> {
+        self.breakpoints.iter().map(|(p, l)| (p.clone(), l.iter().copied().collect())).collect()
+    }
+
+    fn launch_dotnet(&mut self, config: RunConfig, adapter: hutaca_dap::AdapterSpec) {
+        let Some(root) = self.root.clone() else { return };
+        let dbg = config.debug.clone().unwrap_or(hutaca_core::DebugConfig {
+            adapter: hutaca_core::DebugAdapterKind::Netcoredbg,
+            project: None,
+            program: None,
+            url: None,
+            web_root: None,
+            args: Vec::new(),
+        });
+        let csproj = dbg.project.as_ref().map(|p| root.join(p));
+        let dll = dbg
+            .program
+            .as_ref()
+            .map(|p| root.join(p))
+            .or_else(|| csproj.as_deref().and_then(config::find_dotnet_output));
+        let Some(dll) = dll else {
+            self.error(
+                "debug",
+                self.l(
+                    "Couldn't find the built .dll; set debug.program in .hutaca/launch.toml",
+                    "Không tìm thấy file .dll đã build; đặt debug.program trong .hutaca/launch.toml",
+                ),
+            );
+            self.debug = None;
+            return;
+        };
+        let cwd = csproj.as_deref().and_then(Path::parent).map(Path::to_path_buf).unwrap_or(root);
+        let plan = LaunchPlan {
+            adapter,
+            cwd: cwd.clone(),
+            request: "launch".into(),
+            arguments: hutaca_dap::netcoredbg_launch(&config.name, &dll, &cwd, &config.env, &dbg.args),
+            breakpoints: self.breakpoint_lines(),
+        };
+        self.info("debug", format!("netcoredbg → {}", dll.display()));
+        let (events, waker, name) = (self.debug_tx.clone(), self.waker.clone(), config.name.clone());
+        self.spawn_job(move || Job::DebugStarted { name, result: DebugSession::start(plan, events, waker) });
+    }
+
+    fn with_session(&mut self, f: impl FnOnce(DebugSession, usize, i64) + Send + 'static) {
+        let Some(d) = &mut self.debug else { return };
+        let (Some(session), Some(stopped)) = (d.session.clone(), d.stopped.take()) else { return };
+        d.frames.clear();
+        d.scopes.clear();
+        std::thread::spawn(move || f(session, stopped.client, stopped.thread_id));
+    }
+
+    pub fn debug_continue(&mut self) {
+        self.with_session(|s, c, t| {
+            let _ = s.continue_(c, t);
+        });
+    }
+    pub fn debug_step(&mut self, action: &Action) {
+        let a = action.clone();
+        self.with_session(move |s, c, t| {
+            let _ = match a {
+                Action::StepOver => s.next(c, t),
+                Action::StepInto => s.step_in(c, t),
+                _ => s.step_out(c, t),
+            };
+        });
+    }
+
+    pub fn debug_pause(&mut self) {
+        if let Some(session) = self.debug.as_ref().and_then(|d| d.session.clone()) {
+            std::thread::spawn(move || {
+                if let Ok(threads) = session.threads(0)
+                    && let Some((id, _)) = threads.first()
+                {
+                    let _ = session.pause(0, *id);
+                }
+            });
+        }
+    }
+
+    pub fn stop_debug(&mut self) {
+        if let Some(d) = self.debug.take() {
+            if let Some(s) = d.session {
+                std::thread::spawn(move || s.stop());
+            }
+            self.info("debug", self.l("Debugging stopped", "Đã dừng debug"));
+        }
+        self.pending_debug = None;
+    }
+
+    pub fn debug_location(&self) -> Option<(PathBuf, usize)> {
+        let d = self.debug.as_ref()?;
+        d.stopped.as_ref()?;
+        let f = d.frames.get(d.selected_frame)?;
+        Some((f.path.clone()?, f.line))
+    }
+
+    fn select_frame(&mut self, index: usize) {
+        let Some(d) = &mut self.debug else { return };
+        let Some(frame) = d.frames.get(index).cloned() else { return };
+        d.selected_frame = index;
+        d.scopes.clear();
+        if let Some(path) = &frame.path
+            && path.is_file()
+        {
+            let p = path.clone();
+            self.open_file(&p, Some((frame.line, frame.column)));
+        }
+        let (Some(session), Some(client)) = (
+            self.debug.as_ref().and_then(|d| d.session.clone()),
+            self.debug.as_ref().and_then(|d| d.stopped.as_ref().map(|s| s.client)),
+        ) else {
+            return;
+        };
+        self.spawn_job(move || {
+            let result = session.scopes(client, frame.id).map_err(|e| e.to_string());
+            Job::Variables { path: Vec::new(), result }
+        });
+    }
+
+    fn expand_variable(&mut self, path: Vec<usize>) {
+        let Some(d) = &mut self.debug else { return };
+        let Some(client) = d.stopped.as_ref().map(|s| s.client) else { return };
+        let Some(session) = d.session.clone() else { return };
+        let Some(node) = node_at(&mut d.scopes, &path) else { return };
+        if node.children.is_some() || node.loading || node.var.reference == 0 {
+            return;
+        }
+        node.loading = true;
+        let reference = node.var.reference;
+        self.spawn_job(move || Job::Variables {
+            path,
+            result: session.variables(client, reference).map_err(|e| e.to_string()),
+        });
+    }
+
+    pub fn toggle_breakpoint(&mut self, path: PathBuf, line: usize) {
+        let set = self.breakpoints.entry(path.clone()).or_default();
+        if !set.remove(&line) {
+            set.insert(line);
+        }
+        let lines: Vec<usize> = set.iter().copied().collect();
+        if lines.is_empty() {
+            self.breakpoints.remove(&path);
+        }
+        if let Some(s) = self.debug.as_ref().and_then(|d| d.session.clone()) {
+            std::thread::spawn(move || s.set_breakpoints(&path, lines));
+        }
+    }
+
+    // ----- Events --------------------------------------------------------------
+
+    pub fn poll(&mut self) {
+        let mut finished_build = None;
+        while let Ok(ev) = self.run_rx.try_recv() {
+            match ev {
+                RunEvent::Line { id, stream, text } => {
+                    let Some(p) = self.procs.get(&id) else { continue };
+                    let cwd = p.cwd.clone();
+                    let err = stream == Stream::Stderr;
+                    if p.kind == ProcKind::Terminal {
+                        push_capped(&mut self.terminal.lines, OutLine { source: "".into(), text, err });
+                        continue;
+                    }
+                    if let Some(problem) = problems::parse_line(&text, &cwd) {
+                        self.build_problems.push(problem);
+                        problems::dedup(&mut self.build_problems);
+                    }
+                    let source: Arc<str> = p.config.as_str().into();
+                    self.push_output(OutLine { source, text, err });
+                }
+                RunEvent::Exited { id, code } => {
+                    let Some(p) = self.procs.remove(&id) else { continue };
+                    let code_text = code.map_or("—".to_string(), |c| c.to_string());
+                    if p.kind == ProcKind::Terminal {
+                        self.terminal.running = None;
+                        if code.is_some_and(|c| c != 0) {
+                            push_capped(
+                                &mut self.terminal.lines,
+                                OutLine { source: "".into(), text: format!("exit {code_text}"), err: true },
+                            );
+                        }
+                    } else {
+                        let text = format!("{} {code_text}", self.l("exited with code", "kết thúc, mã"));
+                        let err = code != Some(0);
+                        self.push_output(OutLine { source: p.config.as_str().into(), text, err });
+                    }
+                    if self.pending_debug.as_ref().is_some_and(|(pid, _, _)| *pid == id) {
+                        finished_build = Some(code);
+                    }
+                }
+            }
+        }
+        if let Some(code) = finished_build
+            && let Some((_, config, adapter)) = self.pending_debug.take()
+        {
+            if code == Some(0) {
+                self.launch_dotnet(config, adapter);
+            } else {
+                self.debug = None;
+                self.bottom_tab = BottomTab::Problems;
+                self.toast(self.l("Build failed — see Problems", "Build lỗi — xem Problems"));
+            }
+        }
+
+        while let Ok(ev) = self.lsp_rx.try_recv() {
+            match ev {
+                LspEvent::Diagnostics { path, problems } => {
+                    if problems.is_empty() {
+                        self.lsp_problems.remove(&path);
+                    } else {
+                        self.lsp_problems.insert(path, problems);
+                    }
+                }
+                LspEvent::Log(_) => {}
+                LspEvent::Exited => {
+                    let dead: Vec<Family> = self
+                        .lsp
+                        .iter()
+                        .filter(|(_, s)| matches!(s, LspSlot::Ready(c) if !c.is_alive()))
+                        .map(|(f, _)| *f)
+                        .collect();
+                    for f in dead {
+                        self.lsp.insert(
+                            f,
+                            LspSlot::Failed(self.l("language server stopped", "language server đã dừng").into()),
+                        );
+                    }
+                }
+            }
+        }
+
+        while let Ok(job) = self.job_rx.try_recv() {
+            self.handle_job(job);
+        }
+        while let Ok(ev) = self.debug_rx.try_recv() {
+            self.handle_debug_event(ev);
+        }
+        self.sync_lsp();
+    }
+
+    fn handle_job(&mut self, job: Job) {
+        match job {
+            Job::Scanned { root, files } => {
+                if self.root.as_ref() == Some(&root) {
+                    self.set_files(&root, files);
+                }
+            }
+            Job::LspStarted { family, result } => match result {
+                Ok(client) => {
+                    self.lsp.insert(family, LspSlot::Ready(client.clone()));
+                    for i in 0..self.docs.len() {
+                        if self.docs[i].lang.family() == family {
+                            let d = &mut self.docs[i];
+                            let _ = client.did_open(&d.path, d.lang.lsp_id(), &d.text);
+                            d.lsp_revision = d.revision;
+                        }
+                    }
+                }
+                Err(e) => {
+                    self.lsp.insert(family, LspSlot::Failed(e));
+                }
+            },
+            Job::List { kind, symbol, result, via } => {
+                if let Some(list) = &mut self.list
+                    && list.symbol == symbol
+                    && list.kind == kind
+                {
+                    list.loading = false;
+                    list.via = via;
+                    match result {
+                        Ok(items) => {
+                            // A single definition: just go there.
+                            if kind == ListKind::Definitions && items.len() == 1 {
+                                let site = items[0].clone();
+                                self.list = None;
+                                self.open_file(&site.path, Some((site.line, site.column)));
+                                return;
+                            }
+                            list.items = items;
+                        }
+                        Err(e) => list.error = Some(e),
+                    }
+                }
+            }
+            Job::Search { query, hits } => {
+                self.search.hits = hits;
+                self.search.searched = Some(query);
+            }
+            Job::Git(status) => self.git = status,
+            Job::DebugStarted { name, result } => match result {
+                Ok(session) => {
+                    if let Some(d) = &mut self.debug
+                        && d.name == name
+                    {
+                        d.session = Some(session);
+                        d.starting = false;
+                        self.info("debug", format!("{} {name}", self.l("Debugging", "Đang debug")));
+                    } else {
+                        // Stopped while it was starting.
+                        std::thread::spawn(move || session.stop());
+                    }
+                }
+                Err(e) => {
+                    self.error("debug", e);
+                    self.debug = None;
+                }
+            },
+            Job::Frames { result } => match result {
+                Ok(frames) => {
+                    if let Some(d) = &mut self.debug {
+                        d.frames = frames;
+                        // The first frame with source the user owns.
+                        let first =
+                            d.frames.iter().position(|f| f.path.as_ref().is_some_and(|p| p.is_file())).unwrap_or(0);
+                        self.select_frame(first);
+                    }
+                }
+                Err(e) => self.error("debug", e),
+            },
+            Job::Variables { path, result } => {
+                let Some(d) = &mut self.debug else { return };
+                let vars = match result {
+                    Ok(v) => v,
+                    Err(e) => {
+                        self.error("debug", e);
+                        return;
+                    }
+                };
+                let nodes: Vec<VarNode> =
+                    vars.into_iter().map(|var| VarNode { var, children: None, loading: false }).collect();
+                if path.is_empty() {
+                    d.scopes = nodes;
+                    // Open the first (usually Locals) scope right away.
+                    if !d.scopes.is_empty() {
+                        self.expand_variable(vec![0]);
+                    }
+                } else if let Some(node) = node_at(&mut d.scopes, &path) {
+                    node.children = Some(nodes);
+                    node.loading = false;
+                }
+            }
+        }
+    }
+
+    fn handle_debug_event(&mut self, ev: SessionEvent) {
+        match ev {
+            SessionEvent::Event { client, event } => match event {
+                DapEvent::Output { category, output } => {
+                    if category == "telemetry" {
+                        return;
+                    }
+                    let name = self.debug.as_ref().map_or("debug".to_string(), |d| d.name.clone());
+                    for line in output.lines().filter(|l| !l.trim().is_empty()) {
+                        let text = hutaca_runner::strip_ansi(line);
+                        self.push_output(OutLine { source: name.as_str().into(), text, err: category == "stderr" });
+                    }
+                }
+                DapEvent::Stopped { reason, thread_id, description, .. } => {
+                    let Some(d) = &mut self.debug else { return };
+                    let Some(session) = d.session.clone() else { return };
+                    let thread_id = thread_id.unwrap_or(1);
+                    d.stopped = Some(Stopped { client, thread_id, reason: description.unwrap_or(reason) });
+                    d.frames.clear();
+                    d.scopes.clear();
+                    self.spawn_job(move || Job::Frames {
+                        result: session.stack_trace(client, thread_id).map_err(|e| e.to_string()),
+                    });
+                }
+                DapEvent::Continued { .. } => {
+                    if let Some(d) = &mut self.debug {
+                        d.stopped = None;
+                        d.frames.clear();
+                        d.scopes.clear();
+                    }
+                }
+                DapEvent::Terminated if client == 0 => self.stop_debug(),
+                _ => {}
+            },
+            SessionEvent::Launched => {}
+            SessionEvent::Failed(e) => self.error("debug", e),
+            SessionEvent::Ended => {
+                if self.debug.as_ref().is_some_and(|d| d.session.as_ref().is_some_and(|s| !s.is_running())) {
+                    self.debug = None;
+                    self.info("debug", self.l("Debug session ended", "Phiên debug đã kết thúc"));
+                }
+            }
+        }
+    }
+
+    // ----- Actions -------------------------------------------------------------
+
+    pub fn apply_actions(&mut self) {
+        let actions = std::mem::take(&mut self.actions);
+        for a in actions {
+            self.apply(a);
+        }
+    }
+
+    pub fn apply(&mut self, action: Action) {
+        if std::env::var_os("HUTACA_TRACE").is_some() {
+            eprintln!("hutaca action: {action:?}");
+        }
+        match action {
+            Action::OpenFile(p, goto) => self.open_file(&p, goto),
+            Action::ActivateTab(i) => {
+                if i < self.docs.len() {
+                    self.active = Some(i);
+                }
+            }
+            Action::CloseTab(i) => self.close_tab(i, false),
+            Action::ForceCloseTab(i) => self.close_tab(i, true),
+            Action::SelectConfig(i) => self.selected_config = i,
+            Action::Run(i) => {
+                self.selected_config = i;
+                self.run_config(i);
+            }
+            Action::Debug(i) => {
+                self.selected_config = i;
+                self.start_debug(i);
+            }
+            Action::StopConfig(i) => self.stop_config(i),
+            Action::StopAll => self.stop_all(),
+            Action::Continue => self.debug_continue(),
+            a @ (Action::StepOver | Action::StepInto | Action::StepOut) => self.debug_step(&a),
+            Action::Pause => self.debug_pause(),
+            Action::ToggleBreakpoint(p, l) | Action::RemoveBreakpoint(p, l) => self.toggle_breakpoint(p, l),
+            Action::ShowCallers => self.find_symbol(ListKind::Callers),
+            Action::GoToDefinition => self.find_symbol(ListKind::Definitions),
+            Action::OpenFolderDialog => {
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    self.open_folder(dir);
+                }
+            }
+            Action::Reload => {
+                self.rescan();
+                self.refresh_git();
+                self.netcoredbg = hutaca_dap::find_netcoredbg();
+                self.js_debug = hutaca_dap::find_js_debug();
+            }
+            Action::EditLaunchFile => self.edit_launch_file(),
+            Action::SetLang(l) => self.lang = l,
+            Action::SelectFrame(i) => self.select_frame(i),
+            Action::ExpandVariable(path) => self.expand_variable(path),
+            Action::Search => self.run_search(),
+            Action::ClearOutput => {
+                if self.bottom_tab == BottomTab::Terminal {
+                    self.terminal.lines.clear();
+                } else {
+                    self.output.clear();
+                }
+            }
+            Action::RunTerminal(cmd) => self.run_terminal(cmd),
+            Action::StopTerminal => {
+                if let Some(p) = self.terminal.running.and_then(|id| self.procs.get(&id)) {
+                    p.handle.stop(Duration::from_millis(500));
+                }
+            }
+            Action::SaveActive => self.save_active(),
+            Action::QuickOpen => self.quick_open = Some(QuickOpen { query: String::new(), selected: 0 }),
+            Action::ShowBottom(tab) => self.bottom_tab = tab,
+        }
+    }
+
+    fn edit_launch_file(&mut self) {
+        let Some(root) = self.root.clone() else { return };
+        let path = root.join(config::LAUNCH_FILE);
+        if !path.exists()
+            && let Err(e) = config::save(&root, &self.configs)
+        {
+            self.toast(e.to_string());
+            return;
+        }
+        self.config_source = ConfigSource::LaunchFile;
+        self.open_file(&path, Some((0, 0)));
+        self.rescan();
+    }
+
+    pub fn run_search(&mut self) {
+        let query = self.search.query.clone();
+        if query.trim().is_empty() {
+            return;
+        }
+        let files = self.files.clone();
+        let case = self.search.case_sensitive;
+        let read = self.reader();
+        self.spawn_job(move || Job::Search {
+            hits: hutaca_core::search::search(&files, &query, case, 2000, read),
+            query,
+        });
+    }
+
+    /// Problems for the Problems tab: build output, then language servers.
+    pub fn all_problems(&self) -> Vec<&Problem> {
+        let mut v: Vec<&Problem> = self.build_problems.iter().chain(self.lsp_problems.values().flatten()).collect();
+        v.sort_by(|a, b| a.severity.cmp(&b.severity).then(a.path.cmp(&b.path)).then(a.line.cmp(&b.line)));
+        v
+    }
+
+    pub fn problems_for(&self, path: &Path) -> Vec<&Problem> {
+        self.build_problems
+            .iter()
+            .chain(self.lsp_problems.get(path).into_iter().flatten())
+            .filter(|p| p.path == path)
+            .collect()
+    }
+
+    pub fn on_focus_change(&mut self, focused: bool) {
+        if focused && !self.focused {
+            // Files may have changed outside (an AI agent, git): pick that up.
+            self.rescan();
+            self.refresh_git();
+        }
+        self.focused = focused;
+    }
+
+    pub fn save_state(&self, storage: &mut dyn eframe::Storage) {
+        let p = Persisted {
+            root: self.root.clone(),
+            lang: Some(self.lang),
+            selected_config: self.configs.get(self.selected_config).map(|c| c.name.clone()),
+            breakpoints: self.breakpoints.iter().map(|(p, l)| (p.clone(), l.iter().copied().collect())).collect(),
+            open_files: self.docs.iter().map(|d| d.path.clone()).collect(),
+        };
+        eframe::set_value(storage, STORAGE_KEY, &p);
+    }
+
+    pub fn shutdown(&mut self) {
+        self.stop_all();
+        for slot in self.lsp.values() {
+            if let LspSlot::Ready(c) = slot {
+                c.shutdown();
+            }
+        }
+    }
+}
+
+impl DebugState {
+    fn starting(name: &str) -> Self {
+        Self {
+            session: None,
+            name: name.to_string(),
+            starting: true,
+            stopped: None,
+            frames: Vec::new(),
+            selected_frame: 0,
+            scopes: Vec::new(),
+        }
+    }
+}
+
+fn push_capped(lines: &mut VecDeque<OutLine>, line: OutLine) {
+    if lines.len() >= MAX_OUTPUT_LINES {
+        lines.pop_front();
+    }
+    lines.push_back(line);
+}
+
+/// `src/a.cs:18` → (`src/a.cs`, Some(18)).
+pub fn split_line_suffix(arg: &str) -> (PathBuf, Option<usize>) {
+    if let Some((path, line)) = arg.rsplit_once(':')
+        && let Ok(n) = line.parse::<usize>()
+        && !path.is_empty()
+    {
+        return (PathBuf::from(path), Some(n));
+    }
+    (PathBuf::from(arg), None)
+}
+
+pub fn node_at<'a>(nodes: &'a mut [VarNode], path: &[usize]) -> Option<&'a mut VarNode> {
+    let (first, rest) = path.split_first()?;
+    let node = nodes.get_mut(*first)?;
+    if rest.is_empty() { Some(node) } else { node_at(node.children.as_mut()?, rest) }
+}
+
+/// Waits until something listens on the URL's host and port.
+fn wait_for_url(url: &str, within: Duration) -> bool {
+    let rest = url.split("://").nth(1).unwrap_or(url);
+    let host_port = rest.split('/').next().unwrap_or(rest);
+    let (host, port) = match host_port.rsplit_once(':') {
+        Some((h, p)) => (h.to_string(), p.parse().unwrap_or(80)),
+        None => (host_port.to_string(), if url.starts_with("https") { 443 } else { 80 }),
+    };
+    let host = if host == "localhost" { "127.0.0.1".to_string() } else { host };
+    let start = Instant::now();
+    while start.elapsed() < within {
+        if let Ok(mut addrs) = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), port))
+            && let Some(addr) = addrs.next()
+            && std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_ok()
+        {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn example() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/onetech").canonicalize().unwrap()
+    }
+
+    fn app() -> HutacaApp {
+        let mut app = HutacaApp::with_waker(Arc::new(|| {}));
+        app.lang = Lang::En;
+        app.open_folder(example());
+        app
+    }
+
+    /// Polls until `done` or 10 s.
+    fn wait(app: &mut HutacaApp, done: impl Fn(&HutacaApp) -> bool) {
+        let start = Instant::now();
+        while !done(app) {
+            assert!(start.elapsed() < Duration::from_secs(10), "timed out");
+            std::thread::sleep(Duration::from_millis(20));
+            app.poll();
+        }
+    }
+
+    #[test]
+    fn opens_the_example_like_the_mock_up() {
+        let app = app();
+        let names: Vec<_> = app.configs.iter().map(|c| (c.name.as_str(), c.kind.label())).collect();
+        assert_eq!(
+            names,
+            vec![("OneApi", ".NET"), ("web-admin", "Angular"), ("web-shop", "React"), ("Full stack", "Compound")]
+        );
+        assert_eq!(app.workspace_name(), "onetech");
+        assert!(app.rel_files.contains(&"backend/OneApi/Controllers/OrdersController.cs".to_string()));
+    }
+
+    #[test]
+    fn ctrl_f12_lists_callers() {
+        let mut app = app();
+        let file = example().join("backend/OneApi/Controllers/OrdersController.cs");
+        app.open_file(&file, None);
+        let line = app.docs[0].text.lines().position(|l| l.contains("Task<IActionResult> GetOrders(")).unwrap();
+        let col = app.docs[0].line_text(line).find("GetOrders").unwrap() + 3;
+        app.docs[0].cursor = (line, col);
+        app.apply(Action::ShowCallers);
+        wait(&mut app, |a| a.list.as_ref().is_some_and(|l| !l.loading));
+        let list = app.list.as_ref().unwrap();
+        assert_eq!(list.symbol, "GetOrders");
+        assert_eq!(list.items.len(), 1, "{:?}", list.items);
+        assert_eq!(list.items[0].caller.split(' ').next(), Some("Latest"));
+    }
+
+    #[test]
+    fn f12_jumps_to_a_single_definition() {
+        let mut app = app();
+        let file = example().join("web-admin/src/app/orders/orders.component.ts");
+        app.open_file(&file, None);
+        let line = app.docs[0].text.lines().position(|l| l.contains("this.load();")).unwrap();
+        app.docs[0].cursor = (line, app.docs[0].line_text(line).find("load").unwrap());
+        app.apply(Action::GoToDefinition);
+        wait(&mut app, |a| a.list.is_none() && a.docs[0].goto.is_some());
+        let def = app.docs[0].text.lines().position(|l| l.trim_start().starts_with("load()")).unwrap();
+        assert_eq!(app.docs[0].goto.map(|g| g.0), Some(def));
+    }
+
+    #[test]
+    fn breakpoints_toggle_and_persist_per_file() {
+        let mut app = app();
+        let file = example().join("backend/OneApi/Program.cs");
+        app.apply(Action::ToggleBreakpoint(file.clone(), 3));
+        app.apply(Action::ToggleBreakpoint(file.clone(), 5));
+        assert_eq!(app.breakpoint_lines().get(&file), Some(&vec![3, 5]));
+        app.apply(Action::ToggleBreakpoint(file.clone(), 3));
+        app.apply(Action::RemoveBreakpoint(file.clone(), 5));
+        assert!(app.breakpoints.is_empty());
+    }
+
+    #[test]
+    fn terminal_runs_commands_and_cd() {
+        let mut app = app();
+        app.apply(Action::RunTerminal("cd backend".into()));
+        assert!(app.terminal.cwd.ends_with("backend"));
+        app.apply(Action::RunTerminal("echo xin-chao".into()));
+        wait(&mut app, |a| {
+            a.terminal.running.is_none() && a.terminal.lines.iter().any(|l| l.text.trim() == "xin-chao")
+        });
+    }
+
+    #[test]
+    fn run_streams_output_and_parses_problems() {
+        let mut app = app();
+        let script = if cfg!(windows) {
+            "echo Controllers\\OrdersController.cs(25,13): error CS0103: The name 'x' does not exist"
+        } else {
+            "echo 'Controllers/OrdersController.cs(25,13): error CS0103: The name x does not exist'"
+        };
+        app.configs.push(RunConfig {
+            name: "check".into(),
+            kind: ConfigKind::Custom,
+            command: script.into(),
+            cwd: "backend/OneApi".into(),
+            env: BTreeMap::new(),
+            members: Vec::new(),
+            debug: None,
+        });
+        let i = app.configs.len() - 1;
+        app.apply(Action::Run(i));
+        assert!(app.is_config_running("check"));
+        wait(&mut app, |a| !a.is_config_running("check"));
+        assert!(app.output.iter().any(|l| l.text.contains("CS0103")));
+        let problems = app.all_problems();
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].line, 24);
+        assert!(problems[0].path.ends_with("Controllers/OrdersController.cs"));
+    }
+
+    #[test]
+    fn dirty_tabs_ask_before_closing() {
+        let mut app = app();
+        app.open_file(&example().join("README.md"), None);
+        app.docs[0].text.push('x');
+        app.docs[0].revision += 1;
+        app.apply(Action::CloseTab(0));
+        assert_eq!(app.confirm_close, Some(0));
+        app.apply(Action::ForceCloseTab(0));
+        assert!(app.docs.is_empty());
+        assert_eq!(app.active, None);
+    }
+
+    #[test]
+    fn line_suffixes() {
+        assert_eq!(split_line_suffix("src/a.cs:18"), (PathBuf::from("src/a.cs"), Some(18)));
+        assert_eq!(split_line_suffix("src/a.cs"), (PathBuf::from("src/a.cs"), None));
+        assert_eq!(split_line_suffix("C:\\x\\a.cs"), (PathBuf::from("C:\\x\\a.cs"), None));
+    }
+}

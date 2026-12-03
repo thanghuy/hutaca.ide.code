@@ -1,0 +1,209 @@
+//! Icons drawn with shapes, so the app needs no icon font and stays sharp
+//! at any scale.
+
+use egui::{Color32, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
+
+use crate::theme;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Run,
+    Debug,
+    Stop,
+    Files,
+    Search,
+    RunPanel,
+    Git,
+    Continue,
+    StepOver,
+    StepInto,
+    StepOut,
+    Close,
+    Gear,
+    Clear,
+    Refresh,
+    Chevron,
+    ChevronRight,
+    Caret,
+    Dot,
+}
+
+pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
+    let c = rect.center();
+    let s = rect.width().min(rect.height());
+    let stroke = Stroke::new((s / 11.0).max(1.4), color);
+    let tri = |w: f32, h: f32, cx: f32| {
+        vec![pos2(cx - w / 2.0, c.y - h / 2.0), pos2(cx + w / 2.0, c.y), pos2(cx - w / 2.0, c.y + h / 2.0)]
+    };
+    match icon {
+        Icon::Run => {
+            painter.add(Shape::convex_polygon(tri(s * 0.55, s * 0.62, c.x + s * 0.04), color, Stroke::NONE));
+        }
+        Icon::Debug => {
+            painter.add(Shape::closed_line(tri(s * 0.5, s * 0.58, c.x + s * 0.04), stroke));
+        }
+        Icon::Stop => {
+            painter.rect_filled(Rect::from_center_size(c, Vec2::splat(s * 0.46)), 2.0, color);
+        }
+        Icon::Continue => {
+            painter.rect_filled(Rect::from_center_size(pos2(c.x - s * 0.26, c.y), vec2(s * 0.1, s * 0.5)), 0.0, color);
+            painter.add(Shape::convex_polygon(tri(s * 0.42, s * 0.5, c.x + s * 0.08), color, Stroke::NONE));
+        }
+        Icon::Files => {
+            let r = Rect::from_center_size(pos2(c.x, c.y + s * 0.04), vec2(s * 0.62, s * 0.48));
+            painter.add(Shape::closed_line(
+                vec![
+                    r.left_bottom(),
+                    pos2(r.left(), r.top() - s * 0.08),
+                    pos2(r.left() + s * 0.22, r.top() - s * 0.08),
+                    pos2(r.left() + s * 0.28, r.top()),
+                    r.right_top(),
+                    r.right_bottom(),
+                ],
+                stroke,
+            ));
+        }
+        Icon::Search => {
+            let r = s * 0.2;
+            let cc = pos2(c.x - s * 0.06, c.y - s * 0.06);
+            painter.circle_stroke(cc, r, stroke);
+            painter.line_segment([cc + Vec2::splat(r * 0.75), cc + Vec2::splat(r * 1.9)], stroke);
+        }
+        Icon::RunPanel => {
+            painter.add(Shape::closed_line(tri(s * 0.46, s * 0.54, c.x + s * 0.03), stroke));
+        }
+        Icon::Git => {
+            let a = pos2(c.x - s * 0.14, c.y - s * 0.24);
+            let b = pos2(c.x - s * 0.14, c.y + s * 0.24);
+            let d = pos2(c.x + s * 0.16, c.y - s * 0.1);
+            painter.circle_stroke(a, s * 0.07, stroke);
+            painter.circle_stroke(b, s * 0.07, stroke);
+            painter.circle_stroke(d, s * 0.07, stroke);
+            painter.line_segment([a + vec2(0.0, s * 0.07), b - vec2(0.0, s * 0.07)], stroke);
+            painter.add(Shape::line(
+                vec![d + vec2(0.0, s * 0.07), pos2(d.x, c.y + s * 0.04), pos2(b.x + s * 0.06, b.y - s * 0.1)],
+                stroke,
+            ));
+        }
+        Icon::StepOver => {
+            let pts: Vec<Pos2> = (0..=12)
+                .map(|i| {
+                    let t = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
+                    pos2(c.x + t.cos() * s * 0.26, c.y + s * 0.02 + t.sin() * s * 0.22)
+                })
+                .collect();
+            let end = *pts.last().unwrap();
+            painter.add(Shape::line(pts, stroke));
+            painter.add(Shape::convex_polygon(
+                vec![
+                    end + vec2(-s * 0.12, -s * 0.02),
+                    end + vec2(s * 0.08, -s * 0.02),
+                    end + vec2(-s * 0.02, s * 0.12),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+            painter.circle_filled(pos2(c.x, c.y + s * 0.28), s * 0.06, color);
+        }
+        Icon::StepInto | Icon::StepOut => {
+            let down = icon == Icon::StepInto;
+            let (top, bottom) = (c.y - s * 0.3, c.y + s * 0.08);
+            painter.line_segment([pos2(c.x, top), pos2(c.x, bottom)], stroke);
+            let (tip, base) =
+                if down { (bottom + s * 0.04, bottom - s * 0.12) } else { (top - s * 0.04, top + s * 0.12) };
+            painter.add(Shape::convex_polygon(
+                vec![pos2(c.x - s * 0.12, base), pos2(c.x + s * 0.12, base), pos2(c.x, tip)],
+                color,
+                Stroke::NONE,
+            ));
+            painter.circle_filled(pos2(c.x, c.y + s * 0.3), s * 0.06, color);
+        }
+        Icon::Close | Icon::Clear => {
+            let d = s * if icon == Icon::Close { 0.18 } else { 0.22 };
+            painter.line_segment([c - Vec2::splat(d), c + Vec2::splat(d)], stroke);
+            painter.line_segment([pos2(c.x - d, c.y + d), pos2(c.x + d, c.y - d)], stroke);
+        }
+        Icon::Gear => {
+            painter.circle_stroke(c, s * 0.16, stroke);
+            for i in 0..8 {
+                let t = i as f32 * std::f32::consts::FRAC_PI_4;
+                let dir = vec2(t.cos(), t.sin());
+                painter.line_segment([c + dir * s * 0.22, c + dir * s * 0.32], stroke);
+            }
+        }
+        Icon::Refresh => {
+            let pts: Vec<Pos2> = (0..=16)
+                .map(|i| {
+                    let t = 0.3 + 4.6 * i as f32 / 16.0;
+                    pos2(c.x + t.cos() * s * 0.24, c.y + t.sin() * s * 0.24)
+                })
+                .collect();
+            let end = *pts.last().unwrap();
+            painter.add(Shape::line(pts, stroke));
+            painter.add(Shape::convex_polygon(
+                vec![end + vec2(-s * 0.1, -s * 0.08), end + vec2(s * 0.12, -s * 0.06), end + vec2(0.0, s * 0.12)],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Chevron => {
+            painter.add(Shape::line(
+                vec![
+                    pos2(c.x - s * 0.18, c.y - s * 0.08),
+                    pos2(c.x, c.y + s * 0.1),
+                    pos2(c.x + s * 0.18, c.y - s * 0.08),
+                ],
+                stroke,
+            ));
+        }
+        Icon::ChevronRight => {
+            painter.add(Shape::line(
+                vec![
+                    pos2(c.x - s * 0.08, c.y - s * 0.18),
+                    pos2(c.x + s * 0.1, c.y),
+                    pos2(c.x - s * 0.08, c.y + s * 0.18),
+                ],
+                stroke,
+            ));
+        }
+        Icon::Caret => {
+            painter.add(Shape::convex_polygon(
+                vec![
+                    pos2(c.x - s * 0.14, c.y - s * 0.2),
+                    pos2(c.x + s * 0.16, c.y),
+                    pos2(c.x - s * 0.14, c.y + s * 0.2),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Dot => {
+            painter.circle_filled(c, s * 0.2, color);
+        }
+    }
+}
+
+/// A square, borderless icon button with a hover background.
+pub fn button(ui: &mut Ui, icon: Icon, color: Color32, size: f32, tooltip: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    if ui.is_rect_visible(rect) {
+        if response.hovered() {
+            ui.painter().rect_filled(rect, 6.0, theme::BG_CARD_HOVER);
+        }
+        let color = if ui.is_enabled() { color } else { theme::TEXT_FAINT };
+        paint(ui.painter(), icon, rect.shrink(size * 0.12), color);
+    }
+    if tooltip.is_empty() { response } else { response.on_hover_text(tooltip) }
+}
+
+/// A small icon drawn inline, not clickable.
+pub fn inline(ui: &mut Ui, icon: Icon, color: Color32, size: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    paint(ui.painter(), icon, rect, color);
+    response
+}
+
+/// Same, but greyed out and inert when `enabled` is false.
+pub fn button_enabled(ui: &mut Ui, enabled: bool, icon: Icon, color: Color32, size: f32, tooltip: &str) -> Response {
+    ui.add_enabled_ui(enabled, |ui| button(ui, icon, color, size, tooltip)).inner
+}

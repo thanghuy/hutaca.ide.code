@@ -1,0 +1,5 @@
+<h2>Orders ({{ orders.length }})</h2>
+<button (click)="refresh()">Refresh</button>
+<table>
+  <tr *ngFor="let o of orders"><td>{{ o.code }}</td><td>{{ o.total }}</td></tr>
+</table>

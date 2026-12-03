@@ -1,0 +1,9 @@
+[package]
+name = "hutaca-rpc"
+description = "Content-Length framed JSON transport shared by the LSP and DAP clients"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json.workspace = true

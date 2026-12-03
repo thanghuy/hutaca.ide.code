@@ -1,0 +1,13 @@
+[package]
+name = "hutaca-lsp"
+description = "A small Language Server Protocol client: call hierarchy, definitions, diagnostics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hutaca-rpc.workspace = true
+hutaca-core.workspace = true
+serde_json.workspace = true
+crossbeam-channel.workspace = true
+url.workspace = true

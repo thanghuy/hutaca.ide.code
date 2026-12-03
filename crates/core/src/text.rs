@@ -1,0 +1,144 @@
+//! Converting between byte offsets and (line, column) positions.
+
+/// Start offsets of every line, for fast offset ↔ position conversion.
+#[derive(Clone, Debug)]
+pub struct LineIndex {
+    starts: Vec<usize>,
+    len: usize,
+}
+
+impl LineIndex {
+    pub fn new(text: &str) -> Self {
+        let mut starts = vec![0];
+        starts.extend(text.bytes().enumerate().filter(|&(_, b)| b == b'\n').map(|(i, _)| i + 1));
+        Self { starts, len: text.len() }
+    }
+
+    pub fn line_count(&self) -> usize {
+        self.starts.len()
+    }
+
+    /// The 0-based line containing byte `offset`.
+    pub fn line_of(&self, offset: usize) -> usize {
+        match self.starts.binary_search(&offset) {
+            Ok(line) => line,
+            Err(next) => next - 1,
+        }
+    }
+
+    pub fn line_start(&self, line: usize) -> usize {
+        self.starts.get(line).copied().unwrap_or(self.len)
+    }
+
+    /// Byte range of a line, without its line break.
+    pub fn line_range(&self, text: &str, line: usize) -> std::ops::Range<usize> {
+        let start = self.line_start(line);
+        let mut end = self.starts.get(line + 1).copied().unwrap_or(self.len);
+        let bytes = text.as_bytes();
+        while end > start && matches!(bytes[end - 1], b'\n' | b'\r') {
+            end -= 1;
+        }
+        start..end
+    }
+
+    /// (line, column in chars), both 0-based.
+    pub fn position(&self, text: &str, offset: usize) -> (usize, usize) {
+        let offset = offset.min(self.len);
+        let line = self.line_of(offset);
+        let start = self.starts[line];
+        (line, text[start..offset].chars().count())
+    }
+
+    /// Byte offset of (line, column in chars), clamped to the line.
+    pub fn offset(&self, text: &str, line: usize, column: usize) -> usize {
+        let range = self.line_range(text, line.min(self.starts.len() - 1));
+        let line_text = &text[range.clone()];
+        range.start + line_text.char_indices().nth(column).map(|(i, _)| i).unwrap_or(line_text.len())
+    }
+}
+
+/// Column in UTF-16 code units (what LSP uses by default) for a column in chars.
+pub fn utf16_column(line_text: &str, char_column: usize) -> usize {
+    line_text.chars().take(char_column).map(char::len_utf16).sum()
+}
+
+/// Column in chars for a column in UTF-16 code units.
+pub fn char_column_from_utf16(line_text: &str, utf16_column: usize) -> usize {
+    let mut units = 0;
+    for (i, c) in line_text.chars().enumerate() {
+        if units >= utf16_column {
+            return i;
+        }
+        units += c.len_utf16();
+    }
+    line_text.chars().count()
+}
+
+pub fn is_ident_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+/// The identifier under or just before byte `offset`, and its byte range.
+pub fn word_at(text: &str, offset: usize) -> Option<(String, std::ops::Range<usize>)> {
+    let offset = offset.min(text.len());
+    let mut start = offset;
+    for (i, c) in text[..offset].char_indices().rev() {
+        if is_ident_char(c) {
+            start = i;
+        } else {
+            break;
+        }
+    }
+    let mut end = offset;
+    for (i, c) in text[offset..].char_indices() {
+        if is_ident_char(c) {
+            end = offset + i + c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if start == end {
+        return None;
+    }
+    let word = &text[start..end];
+    if word.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some((word.to_string(), start..end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positions_round_trip() {
+        let text = "ab\nđặt x\r\n\nlast";
+        let idx = LineIndex::new(text);
+        assert_eq!(idx.line_count(), 4);
+        let off = text.find('x').unwrap();
+        assert_eq!(idx.position(text, off), (1, 4));
+        assert_eq!(idx.offset(text, 1, 4), off);
+        assert_eq!(&text[idx.line_range(text, 1)], "đặt x");
+        assert_eq!(idx.offset(text, 2, 9), idx.line_start(2));
+        assert_eq!(idx.position(text, text.len()), (3, 4));
+    }
+
+    #[test]
+    fn utf16_columns() {
+        let line = "a😀b";
+        assert_eq!(utf16_column(line, 2), 3);
+        assert_eq!(char_column_from_utf16(line, 3), 2);
+        assert_eq!(char_column_from_utf16(line, 99), 3);
+    }
+
+    #[test]
+    fn words() {
+        let t = "var total = orders.Sum(o => o.Total);";
+        let at = t.find("Sum").unwrap() + 1;
+        assert_eq!(word_at(t, at).unwrap().0, "Sum");
+        assert_eq!(word_at(t, t.find("orders").unwrap() + 6).unwrap().0, "orders");
+        assert!(word_at(t, t.find(" = ").unwrap() + 1).is_none());
+        assert!(word_at("x 42", 3).is_none());
+    }
+}

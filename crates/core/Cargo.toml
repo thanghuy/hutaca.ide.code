@@ -1,0 +1,16 @@
+[package]
+name = "hutaca-core"
+description = "Workspace, run configurations, syntax tokens, callers search and build problems for Hutaca IDE"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+ignore.workspace = true
+regex.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,11 @@
+{
+  "name": "web-admin",
+  "private": true,
+  "scripts": { "start": "ng serve --port 4200", "build": "ng build" },
+  "dependencies": {
+    "@angular/common": "^18.2.0",
+    "@angular/core": "^18.2.0",
+    "rxjs": "~7.8.0"
+  },
+  "devDependencies": { "@angular/cli": "^18.2.0", "typescript": "~5.5.0" }
+}

@@ -1,0 +1,23 @@
+[package]
+name = "hutaca-ide"
+description = "Hutaca IDE: a small, fast IDE to run and debug web and C# projects"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "hutaca"
+path = "src/main.rs"
+
+[dependencies]
+hutaca-core.workspace = true
+hutaca-lsp.workspace = true
+hutaca-dap.workspace = true
+hutaca-runner.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+crossbeam-channel.workspace = true
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "persistence", "x11", "wayland"] }
+egui = "0.38"
+rfd = "0.15"

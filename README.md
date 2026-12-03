@@ -1,0 +1,99 @@
+# Hutaca IDE
+
+IDE nhẹ viết bằng Rust, chỉ để **chạy và debug** web (Angular, React) và C# (.NET). Code thì để AI viết; Hutaca lo phần chạy, đặt breakpoint, xem biến, và trả lời câu hỏi "ai gọi hàm này?" bằng **Ctrl+F12**.
+
+*A light Rust IDE to run and debug web (Angular/React) and C# apps. English summary at the end.*
+
+![Hutaca IDE](docs/screenshot.png)
+
+## Tính năng
+
+- **Run & Debug**: tự nhận cấu hình từ workspace (`*.csproj` web/exe → `dotnet watch run`, `angular.json` → `ng serve --port 4200`, vite → `npm run dev`, cộng một cấu hình *Full stack* chạy cả backend và frontend). Sửa trong `.hutaca/launch.toml`.
+  - ▶ Run: chạy lệnh, log trong tab Output, lỗi build (MSBuild, `tsc`) vào tab Problems và gạch chân trong editor.
+  - ▷ Debug (F5): .NET qua **netcoredbg** (DAP), Angular/React qua **js-debug** (DAP, mở Chrome). Breakpoint (click lề trái hoặc F9), F10/F11/Shift+F11, call stack, biến (mở rộng được), Continue/Pause/Stop.
+  - ■ Stop: dừng cả cây tiến trình (`dotnet watch`, `ng serve` đều sinh tiến trình con).
+- **Ctrl+F12: hàm nào gọi hàm này** (cũng Alt+Shift+H, hoặc chuột phải → *Show callers*). Dùng language server (call hierarchy) khi có, không thì tìm theo văn bản song song trên mọi file cùng họ ngôn ngữ, bỏ qua comment và chuỗi. Danh sách mở ngay cạnh, ↑/↓/Enter để nhảy.
+- **F12: tới định nghĩa** (LSP hoặc tìm văn bản).
+- Editor gọn: tô màu C#, TS/JS, HTML, CSS, JSON, SQL…; lưu Ctrl+S; mở nhanh Ctrl+P; tìm toàn workspace Ctrl+Shift+F; Explorer; Git (nhánh, file đổi); Terminal đơn giản (Ctrl+`).
+- Giao diện tiếng Việt / English (menu workspace), nhớ workspace, tab đang mở, breakpoint và cấu hình đang chọn.
+- macOS, Linux, Windows. Một file chạy ~10 MB, khởi động tức thì, vẽ bằng GPU (egui).
+
+## Cài và chạy
+
+```bash
+cargo run --release -p hutaca-ide -- path/to/workspace
+# hoặc thử ngay workspace mẫu giống ảnh thiết kế:
+cargo run --release -p hutaca-ide -- examples/onetech
+```
+
+Linux cần thêm: `libxkbcommon-x11-0`, `libgtk-3-0` (hộp chọn thư mục).
+
+Debugger và language server (tùy chọn, không có vẫn Run được và Ctrl+F12 vẫn chạy bằng tìm văn bản):
+
+```bash
+scripts/install-debuggers.sh          # macOS / Linux
+pwsh scripts/install-debuggers.ps1    # Windows
+```
+
+Script tải **netcoredbg** và **js-debug** vào `~/.hutaca/tools`, và tùy chọn cài `csharp-ls` (dotnet tool) và `typescript-language-server`. Hutaca cũng tìm thấy `tsc --lsp` của TypeScript 7 trong `node_modules` của workspace.
+
+| Công cụ | Dùng cho | Tìm ở |
+|---|---|---|
+| netcoredbg | Debug .NET | PATH, `~/.hutaca/tools/netcoredbg` |
+| js-debug (`dapDebugServer.js`) | Debug Angular/React | `HUTACA_JS_DEBUG`, `~/.hutaca/tools/js-debug`, `js-debug-adapter` trên PATH |
+| csharp-ls hoặc OmniSharp | Ctrl+F12 / F12 cho C# | PATH, `~/.dotnet/tools` |
+| tsc ≥ 7, typescript-language-server, vtsls | Ctrl+F12 / F12 cho TS | `node_modules/.bin` của workspace, PATH |
+
+## Phím tắt
+
+| Phím | Việc |
+|---|---|
+| Ctrl+F12 (⌘F12) | Hàm nào gọi hàm dưới con trỏ |
+| F12 | Tới định nghĩa |
+| F5 / Ctrl+F5 / Shift+F5 | Debug (hoặc Continue) / Run / Dừng tất cả |
+| F9 | Bật/tắt breakpoint |
+| F10 / F11 / Shift+F11 | Step over / into / out |
+| Ctrl+P | Mở nhanh file |
+| Ctrl+Shift+F | Tìm trong workspace |
+| Ctrl+S / Ctrl+W | Lưu / đóng tab |
+| Ctrl+O | Mở thư mục |
+| Ctrl+` | Terminal |
+
+## Cấu hình `.hutaca/launch.toml`
+
+```toml
+[[config]]
+name = "OneApi"
+kind = "dotnet"
+command = "dotnet watch run --project backend/OneApi/OneApi.csproj"
+cwd = "."
+env = { ASPNETCORE_ENVIRONMENT = "Development" }
+debug = { adapter = "netcoredbg", project = "backend/OneApi/OneApi.csproj" }
+
+[[config]]
+name = "web-admin"
+kind = "angular"
+command = "ng serve --port 4200"
+cwd = "web-admin"
+debug = { adapter = "js-debug", url = "http://localhost:4200", web_root = "web-admin" }
+
+[[config]]
+name = "Full stack"
+kind = "compound"
+members = ["OneApi", "web-admin"]
+```
+
+Nút bánh răng trong RUN & DEBUG tạo file này từ cấu hình tự nhận.
+
+## Phát triển
+
+```bash
+cargo test --workspace     # test các crate, cả test với language server thật nếu cài
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+Kiến trúc: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Danh sách việc (đã làm / sẽ làm): [docs/TASKS.md](docs/TASKS.md).
+
+## English
+
+Hutaca is a small, fast IDE for running and debugging web (Angular, React) and C# projects, for a world where AI writes most of the code. It detects run configurations, runs and stops whole process trees, debugs .NET with netcoredbg and the browser with js-debug (both over DAP), and answers **Ctrl+F12 — who calls this function?** through the language server's call hierarchy or, without one, a fast parallel text search. Build with `cargo run --release -p hutaca-ide -- <folder>`; install debuggers with `scripts/install-debuggers.sh`. MIT licensed. Fonts: Inter and JetBrains Mono (SIL OFL 1.1).
