@@ -904,6 +904,9 @@ impl HutacaApp {
                     if let Some(line) = out.toggled_breakpoint {
                         a.push(Action::ToggleBreakpoint(path.clone(), line));
                     }
+                    if let Some(old) = out.previous_text {
+                        a.push(Action::Edited(path.clone(), old));
+                    }
                     match out.action {
                         Some(EditorAction::ShowCallers) => a.push(Action::ShowCallers),
                         Some(EditorAction::GoToDefinition) => a.push(Action::GoToDefinition),

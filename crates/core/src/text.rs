@@ -107,6 +107,42 @@ pub fn word_at(text: &str, offset: usize) -> Option<(String, std::ops::Range<usi
     Some((word.to_string(), start..end))
 }
 
+/// Where 0-based `lines` of `old` are in `new` after an edit, so breakpoints
+/// and problems follow the code. Lines before and after the changed region
+/// keep their place (shifted by the lines added or removed); a line inside a
+/// changed region stays at the region's start, and duplicates are merged.
+pub fn shift_lines(
+    old: &str,
+    new: &str,
+    lines: &std::collections::BTreeSet<usize>,
+) -> std::collections::BTreeSet<usize> {
+    if old == new || lines.is_empty() {
+        return lines.clone();
+    }
+    let a: Vec<&str> = old.split('\n').collect();
+    let b: Vec<&str> = new.split('\n').collect();
+    let prefix = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let max_suffix = a.len().min(b.len()) - prefix;
+    let suffix = a.iter().rev().zip(b.iter().rev()).take(max_suffix).take_while(|(x, y)| x == y).count();
+    let old_end = a.len() - suffix; // first unchanged line after the edit, in `old`
+    let new_end = b.len() - suffix;
+    lines
+        .iter()
+        .map(|&l| {
+            if l < prefix {
+                l
+            } else if l >= old_end {
+                l - old_end + new_end
+            } else if l == prefix && prefix < new_end {
+                // The edited line itself (typing inside it) keeps its breakpoint.
+                prefix
+            } else {
+                prefix.min(b.len().saturating_sub(1))
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -140,5 +176,21 @@ mod tests {
         assert_eq!(word_at(t, t.find("orders").unwrap() + 6).unwrap().0, "orders");
         assert!(word_at(t, t.find(" = ").unwrap() + 1).is_none());
         assert!(word_at("x 42", 3).is_none());
+    }
+
+    #[test]
+    fn breakpoints_follow_edits() {
+        let set = |v: &[usize]| v.iter().copied().collect::<std::collections::BTreeSet<_>>();
+        let old = "a\nb\nc\nd\n";
+        // Two lines inserted above line 2 (c).
+        assert_eq!(shift_lines(old, "a\nx\ny\nb\nc\nd\n", &set(&[0, 2, 3])), set(&[0, 4, 5]));
+        // Line b removed: c moves up, a breakpoint on b stays where b was.
+        assert_eq!(shift_lines(old, "a\nc\nd\n", &set(&[1, 2])), set(&[1]));
+        // Typing inside a line keeps it.
+        assert_eq!(shift_lines(old, "a\nbb\nc\nd\n", &set(&[1, 3])), set(&[1, 3]));
+        // Same text: unchanged.
+        assert_eq!(shift_lines(old, old, &set(&[2])), set(&[2]));
+        // Everything deleted: clamps to line 0.
+        assert_eq!(shift_lines(old, "", &set(&[3])), set(&[0]));
     }
 }

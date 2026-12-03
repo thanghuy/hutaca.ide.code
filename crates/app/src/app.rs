@@ -173,6 +173,8 @@ pub enum Action {
     StepOut,
     Pause,
     ToggleBreakpoint(PathBuf, usize),
+    /// The document at this path was edited; the text before the edit.
+    Edited(PathBuf, String),
     RemoveBreakpoint(PathBuf, usize),
     ShowCallers,
     GoToDefinition,
@@ -1008,6 +1010,22 @@ impl HutacaApp {
         }
     }
 
+    /// Moves the file's breakpoints with the lines they were on.
+    pub fn shift_breakpoints(&mut self, path: &Path, old: &str) {
+        let Some(set) = self.breakpoints.get(path) else { return };
+        let Some(doc) = self.docs.iter().find(|d| d.path == path) else { return };
+        let moved = hutaca_core::text::shift_lines(old, &doc.text, set);
+        if &moved == set {
+            return;
+        }
+        let lines: Vec<usize> = moved.iter().copied().collect();
+        self.breakpoints.insert(path.to_path_buf(), moved);
+        if let Some(s) = self.debug.as_ref().and_then(|d| d.session.clone()) {
+            let path = path.to_path_buf();
+            std::thread::spawn(move || s.set_breakpoints(&path, lines));
+        }
+    }
+
     // ----- Events --------------------------------------------------------------
 
     pub fn poll(&mut self) {
@@ -1285,6 +1303,7 @@ impl HutacaApp {
             a @ (Action::StepOver | Action::StepInto | Action::StepOut) => self.debug_step(&a),
             Action::Pause => self.debug_pause(),
             Action::ToggleBreakpoint(p, l) | Action::RemoveBreakpoint(p, l) => self.toggle_breakpoint(p, l),
+            Action::Edited(p, old) => self.shift_breakpoints(&p, &old),
             Action::ShowCallers => self.find_symbol(ListKind::Callers),
             Action::GoToDefinition => self.find_symbol(ListKind::Definitions),
             Action::OpenFolderDialog => {
@@ -1531,6 +1550,20 @@ mod tests {
         app.apply(Action::ToggleBreakpoint(file.clone(), 3));
         app.apply(Action::RemoveBreakpoint(file.clone(), 5));
         assert!(app.breakpoints.is_empty());
+    }
+
+    #[test]
+    fn breakpoints_follow_inserted_lines() {
+        let mut app = app();
+        let file = example().join("backend/OneApi/Program.cs");
+        app.open_file(&file, None);
+        app.apply(Action::ToggleBreakpoint(file.clone(), 0));
+        app.apply(Action::ToggleBreakpoint(file.clone(), 3));
+        let old = app.docs[0].text.clone();
+        let at = app.docs[0].text.find('\n').unwrap() + 1;
+        app.docs[0].text.insert_str(at, "// one\n// two\n");
+        app.apply(Action::Edited(file.clone(), old));
+        assert_eq!(app.breakpoint_lines().get(&file), Some(&vec![0, 5]));
     }
 
     #[test]

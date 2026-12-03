@@ -29,6 +29,8 @@ pub struct Document {
     pub cursor: (usize, usize),
     /// A jump waiting for the next frame: (line, column).
     pub goto: Option<(usize, usize)>,
+    /// The text as of the last edit seen, so an edit can tell which lines moved.
+    shadow: String,
     cache: Cache,
 }
 
@@ -46,6 +48,7 @@ impl Document {
         let lang = Language::from_path(&path);
         Self {
             path,
+            shadow: text.clone(),
             text,
             lang,
             revision: 0,
@@ -198,6 +201,8 @@ pub enum EditorAction {
 pub struct EditorOutput {
     pub toggled_breakpoint: Option<usize>,
     pub changed: bool,
+    /// The text before this frame's edit.
+    pub previous_text: Option<String>,
     pub action: Option<EditorAction>,
 }
 
@@ -269,6 +274,7 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
         doc.revision += 1;
         doc.last_edit = Some(Instant::now());
         out.changed = true;
+        out.previous_text = Some(std::mem::replace(&mut doc.shadow, doc.text.clone()));
     }
     if let Some(range) = edit.cursor_range {
         doc.cursor = doc.position_of(range.primary.index.0);
