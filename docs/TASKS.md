@@ -13,7 +13,8 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Icon vẽ bằng code (không cần ảnh, không lỗi font)
 - [x] Nhớ trạng thái: workspace, tab đang mở, breakpoint, cấu hình đang chọn, ngôn ngữ
 - [x] Dòng lệnh: `hutaca [THƯ MỤC] [FILE[:DÒNG]]…`, `--version`, `--help`
-- [~] CI: fmt, clippy, test trên Ubuntu, macOS, Windows; release theo tag `v*` (Linux, macOS x64/arm64, Windows) — đã viết workflow, chưa chạy lần nào vì repo chưa lên GitHub
+- [x] CI: fmt, clippy, test, build release trên Ubuntu, macOS, Windows — xanh cả ba
+- [~] Release theo tag `v*` (Linux, macOS x64/arm64, Windows) — workflow có sẵn, chưa tag lần nào
 
 ## 2. Giao diện (theo ảnh thiết kế)
 
@@ -89,7 +90,8 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 
 - [x] Tiếng Việt và English, đổi ngay trong app, mặc định theo `LANG`
 - [x] Linux (X11 + Wayland): build, test, chạy và chụp màn hình
-- [~] macOS, Windows: code có nhánh riêng cho từng hệ (dừng cây tiến trình, PATH, phím ⌘), chờ CI chạy lần đầu
+- [x] macOS, Windows: build và toàn bộ test qua CI (CI đã bắt và sửa 2 lỗi riêng của Windows: README có CRLF, `cmd` báo thiếu chương trình bằng mã 1)
+- [ ] Chạy thử giao diện thật trên macOS và Windows (CI chỉ build và test, không mở cửa sổ)
 - [x] Script cài debugger: `scripts/install-debuggers.sh` (macOS/Linux), `.ps1` (Windows)
 - [ ] Gói cài: `.dmg` ký số, `.msi`, AppImage/Flatpak
 
