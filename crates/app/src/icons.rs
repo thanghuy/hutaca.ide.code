@@ -23,6 +23,7 @@ pub enum Icon {
     Clear,
     Refresh,
     Chevron,
+    ChevronUp,
     ChevronRight,
     Caret,
     Dot,
@@ -152,6 +153,16 @@ pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
                     pos2(c.x - s * 0.18, c.y - s * 0.08),
                     pos2(c.x, c.y + s * 0.1),
                     pos2(c.x + s * 0.18, c.y - s * 0.08),
+                ],
+                stroke,
+            ));
+        }
+        Icon::ChevronUp => {
+            painter.add(Shape::line(
+                vec![
+                    pos2(c.x - s * 0.18, c.y + s * 0.08),
+                    pos2(c.x, c.y - s * 0.1),
+                    pos2(c.x + s * 0.18, c.y + s * 0.08),
                 ],
                 stroke,
             ));

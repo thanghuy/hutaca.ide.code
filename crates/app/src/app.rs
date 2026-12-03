@@ -106,6 +106,22 @@ pub struct SearchState {
     pub searched: Option<String>,
 }
 
+/// Find in the open file (Ctrl+F).
+#[derive(Default)]
+pub struct FindState {
+    pub open: bool,
+    pub query: String,
+    pub case_sensitive: bool,
+    pub matches: Vec<std::ops::Range<usize>>,
+    pub current: Option<usize>,
+    /// Ask the find field for the keyboard on the next frame.
+    pub focus: bool,
+    /// What `matches` were computed for: (file, revision, query, case).
+    key: Option<(PathBuf, u64, String, bool)>,
+}
+
+pub const FIND_LIMIT: usize = 10_000;
+
 pub struct TerminalState {
     pub input: String,
     pub lines: VecDeque<OutLine>,
@@ -173,6 +189,11 @@ pub enum Action {
     StepOut,
     Pause,
     ToggleBreakpoint(PathBuf, usize),
+    /// Open the find bar (Ctrl+F), with the word under the cursor.
+    Find,
+    FindNext,
+    FindPrevious,
+    CloseFind,
     /// The document at this path was edited; the text before the edit.
     Edited(PathBuf, String),
     RemoveBreakpoint(PathBuf, usize),
@@ -229,6 +250,7 @@ pub struct HutacaApp {
     pub quick_open: Option<QuickOpen>,
     pub confirm_close: Option<usize>,
     pub search: SearchState,
+    pub find: FindState,
     pub terminal: TerminalState,
     pub git: Option<GitStatus>,
     pub status: Option<(String, Instant)>,
@@ -300,6 +322,7 @@ impl HutacaApp {
             quick_open: None,
             confirm_close: None,
             search: SearchState::default(),
+            find: FindState::default(),
             terminal: TerminalState {
                 input: String::new(),
                 lines: VecDeque::new(),
@@ -1010,6 +1033,66 @@ impl HutacaApp {
         }
     }
 
+    pub fn open_find(&mut self) {
+        let Some(d) = self.active_doc() else { return };
+        if let Some((word, _)) = hutaca_core::text::word_at(&d.text, d.cursor_offset()) {
+            self.find.query = word;
+        }
+        self.find.open = true;
+        self.find.focus = true;
+        self.find.key = None;
+        self.refresh_find();
+    }
+
+    /// Recomputes the matches when the file, its text or the query changed;
+    /// a new query selects the first match after the cursor.
+    pub fn refresh_find(&mut self) {
+        let Some(d) = self.active.and_then(|i| self.docs.get_mut(i)) else {
+            self.find.matches.clear();
+            self.find.current = None;
+            return;
+        };
+        let key = (d.path.clone(), d.revision, self.find.query.clone(), self.find.case_sensitive);
+        if !self.find.open || self.find.key.as_ref() == Some(&key) {
+            return;
+        }
+        let query_changed = self.find.key.as_ref().is_none_or(|k| k.0 != key.0 || k.2 != key.2 || k.3 != key.3);
+        self.find.matches = hutaca_core::text::find_all(&d.text, &key.2, key.3, FIND_LIMIT);
+        self.find.key = Some(key);
+        if self.find.matches.is_empty() {
+            self.find.current = None;
+        } else if query_changed {
+            let cursor = d.char_index(d.cursor.0, d.cursor.1);
+            let at = self.find.matches.partition_point(|m| m.end <= cursor) % self.find.matches.len();
+            self.select_match(at);
+        } else {
+            self.find.current = self.find.current.map(|c| c.min(self.find.matches.len() - 1));
+        }
+    }
+
+    fn select_match(&mut self, k: usize) {
+        self.find.current = Some(k);
+        let m = self.find.matches[k].clone();
+        if let Some(d) = self.active.and_then(|i| self.docs.get_mut(i)) {
+            d.goto = Some(d.position_of(m.start));
+            d.goto_select = Some(m.end);
+        }
+    }
+
+    pub fn find_step(&mut self, forward: bool) {
+        self.refresh_find();
+        let n = self.find.matches.len();
+        if n == 0 {
+            return;
+        }
+        let k = match self.find.current {
+            Some(c) if forward => (c + 1) % n,
+            Some(c) => (c + n - 1) % n,
+            None => 0,
+        };
+        self.select_match(k);
+    }
+
     /// Moves the file's breakpoints with the lines they were on.
     pub fn shift_breakpoints(&mut self, path: &Path, old: &str) {
         let Some(set) = self.breakpoints.get(path) else { return };
@@ -1304,6 +1387,16 @@ impl HutacaApp {
             Action::Pause => self.debug_pause(),
             Action::ToggleBreakpoint(p, l) | Action::RemoveBreakpoint(p, l) => self.toggle_breakpoint(p, l),
             Action::Edited(p, old) => self.shift_breakpoints(&p, &old),
+            Action::Find => self.open_find(),
+            Action::FindNext => self.find_step(true),
+            Action::FindPrevious => self.find_step(false),
+            Action::CloseFind => {
+                self.find.open = false;
+                if let Some(d) = self.active.and_then(|i| self.docs.get_mut(i)) {
+                    // Back to the editor, cursor where the last match was.
+                    d.goto = Some(d.cursor);
+                }
+            }
             Action::ShowCallers => self.find_symbol(ListKind::Callers),
             Action::GoToDefinition => self.find_symbol(ListKind::Definitions),
             Action::OpenFolderDialog => {
@@ -1564,6 +1657,33 @@ mod tests {
         app.docs[0].text.insert_str(at, "// one\n// two\n");
         app.apply(Action::Edited(file.clone(), old));
         assert_eq!(app.breakpoint_lines().get(&file), Some(&vec![0, 5]));
+    }
+
+    #[test]
+    fn find_in_file_cycles_through_matches() {
+        let mut app = app();
+        let file = example().join("backend/OneApi/Controllers/OrdersController.cs");
+        app.open_file(&file, None);
+        let line = app.docs[0].text.lines().position(|l| l.contains("Latest(")).unwrap();
+        let col = app.docs[0].line_text(line).find("GetOrders").unwrap();
+        app.docs[0].cursor = (line, col + 2);
+        app.apply(Action::Find);
+        assert!(app.find.open);
+        assert_eq!(app.find.query, "GetOrders", "starts with the word under the cursor");
+        assert_eq!(app.find.matches.len(), 2);
+        // The first match at or after the cursor is the call on the Latest line.
+        assert_eq!(app.find.current, Some(1));
+        assert_eq!(app.docs[0].goto.map(|g| g.0), Some(line));
+        app.apply(Action::FindNext);
+        assert_eq!(app.find.current, Some(0), "wraps around");
+        app.apply(Action::FindPrevious);
+        assert_eq!(app.find.current, Some(1));
+        app.find.query = "getorders".into();
+        app.find.case_sensitive = true;
+        app.refresh_find();
+        assert!(app.find.matches.is_empty());
+        app.apply(Action::CloseFind);
+        assert!(!app.find.open);
     }
 
     #[test]

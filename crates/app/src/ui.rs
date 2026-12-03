@@ -114,6 +114,16 @@ impl HutacaApp {
             if i.consume_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::F)) {
                 self.activity = Activity::Search;
             }
+            // After Ctrl+Shift+F: a shortcut without Shift also matches with it.
+            if i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::F)) {
+                a.push(Action::Find);
+            }
+            if i.consume_shortcut(&shortcut(Modifiers::SHIFT, Key::F3)) {
+                a.push(Action::FindPrevious);
+            }
+            if i.consume_key(Modifiers::NONE, Key::F3) {
+                a.push(if self.find.open { Action::FindNext } else { Action::Find });
+            }
             if i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::O)) {
                 a.push(Action::OpenFolderDialog);
             }
@@ -124,6 +134,8 @@ impl HutacaApp {
                 self.list = None;
                 self.quick_open = None;
                 self.confirm_close = None;
+            } else if self.find.open && i.consume_key(Modifiers::NONE, Key::Escape) {
+                a.push(Action::CloseFind);
             }
         });
         self.actions.extend(a);
@@ -889,6 +901,10 @@ impl HutacaApp {
                     });
                 }
                 let Some(i) = self.active else { return };
+                if self.find.open {
+                    self.refresh_find();
+                    self.find_bar(ui, &mut a);
+                }
                 let path = self.docs[i].path.clone();
                 let problems: Vec<hutaca_core::Problem> = self.problems_for(&path).into_iter().cloned().collect();
                 let problem_refs: Vec<&hutaca_core::Problem> = problems.iter().collect();
@@ -898,7 +914,15 @@ impl HutacaApp {
                     self.l("Show callers   Ctrl+F12", "Hàm nào gọi hàm này   Ctrl+F12").to_string(),
                     self.l("Go to definition   F12", "Đi tới định nghĩa   F12").to_string(),
                 );
-                let state = EditorState { breakpoints: bps.as_ref(), debug_line, problems: &problem_refs };
+                let (matches, current_match) =
+                    if self.find.open { (&self.find.matches[..], self.find.current) } else { (&[][..], None) };
+                let state = EditorState {
+                    breakpoints: bps.as_ref(),
+                    debug_line,
+                    problems: &problem_refs,
+                    matches,
+                    current_match,
+                };
                 Frame::new().inner_margin(Margin { left: 6, right: 0, top: 0, bottom: 0 }).show(ui, |ui| {
                     let out = editor::show(ui, &mut self.docs[i], &state, (&labels.0, &labels.1));
                     if let Some(line) = out.toggled_breakpoint {
@@ -916,6 +940,60 @@ impl HutacaApp {
             });
         });
         self.actions.extend(a);
+    }
+
+    fn find_bar(&mut self, ui: &mut Ui, a: &mut Vec<Action>) {
+        let hint = self.l("Find in file", "Tìm trong file").to_string();
+        let count = match (self.find.current, self.find.matches.len()) {
+            (_, 0) if self.find.query.is_empty() => String::new(),
+            (_, 0) => self.l("No results", "Không thấy").to_string(),
+            (Some(c), n) if n >= crate::app::FIND_LIMIT => format!("{}/{n}+", c + 1),
+            (Some(c), n) => format!("{}/{n}", c + 1),
+            (None, n) => n.to_string(),
+        };
+        let tips = (
+            self.l("Match case", "Phân biệt hoa thường").to_string(),
+            self.l("Previous   Shift+Enter", "Kết quả trước   Shift+Enter").to_string(),
+            self.l("Next   Enter", "Kết quả sau   Enter").to_string(),
+            self.l("Close   Esc", "Đóng   Esc").to_string(),
+        );
+        Frame::new().inner_margin(Margin { left: 28, right: 12, top: 0, bottom: 6 }).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let field = ui.add(
+                    TextEdit::singleline(&mut self.find.query)
+                        .id(Id::unique("hutaca-find-field"))
+                        .hint_text(hint)
+                        .font(theme::code_font())
+                        .desired_width(280.0),
+                );
+                if std::mem::take(&mut self.find.focus) {
+                    field.request_focus();
+                }
+                // Enter takes the focus from a single-line field; give it back.
+                if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    a.push(if ui.input(|i| i.modifiers.shift) { Action::FindPrevious } else { Action::FindNext });
+                    field.request_focus();
+                }
+                ui.label(RichText::new(count).color(theme::TEXT_WEAK).size(12.5));
+                if ui
+                    .add(egui::Button::selectable(self.find.case_sensitive, RichText::new("Aa").size(12.5)))
+                    .on_hover_text(&tips.0)
+                    .clicked()
+                {
+                    self.find.case_sensitive = !self.find.case_sensitive;
+                }
+                let any = !self.find.matches.is_empty();
+                if icons::button_enabled(ui, any, Icon::ChevronUp, theme::TEXT_WEAK, 22.0, &tips.1).clicked() {
+                    a.push(Action::FindPrevious);
+                }
+                if icons::button_enabled(ui, any, Icon::Chevron, theme::TEXT_WEAK, 22.0, &tips.2).clicked() {
+                    a.push(Action::FindNext);
+                }
+                if icons::button(ui, Icon::Close, theme::TEXT_WEAK, 22.0, &tips.3).clicked() {
+                    a.push(Action::CloseFind);
+                }
+            });
+        });
     }
 
     fn tabs(&self, ui: &mut Ui, a: &mut Vec<Action>) {

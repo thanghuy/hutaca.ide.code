@@ -36,7 +36,8 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Menu chuột phải: Show callers, Go to definition
 - [x] Hỏi trước khi đóng tab chưa lưu
 - [x] Mở nhanh Ctrl+P (fuzzy), tìm toàn workspace Ctrl+Shift+F (song song)
-- [ ] Tìm trong file Ctrl+F / thay thế
+- [x] Tìm trong file Ctrl+F (tô mọi kết quả, Enter/Shift+Enter, F3/Shift+F3, phân biệt hoa thường)
+- [ ] Thay thế trong file
 - [x] Breakpoint tự dời khi thêm/xóa dòng phía trên (gửi lại cho debugger nếu đang debug)
 - [ ] Tô màu theo vùng nhìn thấy cho file rất lớn (hiện tô cả file, có cache theo revision)
 - [ ] Undo theo nhóm, đa con trỏ (chưa cần — AI sửa code)

@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use egui::text::{CCursor, CCursorRange, LayoutJob, LayoutSection, TextFormat};
-use egui::{Align, Id, Margin, Rect, ScrollArea, Sense, Shape, Stroke, TextBuffer, TextEdit, Ui, pos2, vec2};
+use egui::{
+    Align, Id, Margin, Rect, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextBuffer, TextEdit, Ui, pos2, vec2,
+};
 use hutaca_core::highlight::tokenize;
 use hutaca_core::{Language, Problem, Severity, TokenKind};
 
@@ -29,6 +31,8 @@ pub struct Document {
     pub cursor: (usize, usize),
     /// A jump waiting for the next frame: (line, column).
     pub goto: Option<(usize, usize)>,
+    /// With `goto`: select up to this char index, and leave the focus where it is (the find bar).
+    pub goto_select: Option<usize>,
     /// The text as of the last edit seen, so an edit can tell which lines moved.
     shadow: String,
     cache: Cache,
@@ -57,6 +61,7 @@ impl Document {
             last_edit: None,
             cursor: (0, 0),
             goto: None,
+            goto_select: None,
             cache: Cache::default(),
         }
     }
@@ -115,7 +120,7 @@ impl Document {
         &self.cache.line_starts
     }
 
-    fn char_index(&mut self, line: usize, column: usize) -> usize {
+    pub fn char_index(&mut self, line: usize, column: usize) -> usize {
         let starts = self.line_starts();
         let line = line.min(starts.len() - 1);
         let start = starts[line];
@@ -123,7 +128,7 @@ impl Document {
         (start + column).min(end)
     }
 
-    fn position_of(&mut self, char_index: usize) -> (usize, usize) {
+    pub fn position_of(&mut self, char_index: usize) -> (usize, usize) {
         let starts = self.line_starts();
         let line = match starts.binary_search(&char_index) {
             Ok(l) => l,
@@ -189,6 +194,9 @@ pub struct EditorState<'a> {
     pub breakpoints: Option<&'a BTreeSet<usize>>,
     pub debug_line: Option<usize>,
     pub problems: &'a [&'a Problem],
+    /// Find-in-file matches (char ranges, sorted) and the current one.
+    pub matches: &'a [std::ops::Range<usize>],
+    pub current_match: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,9 +232,15 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
     if let Some((line, col)) = goto {
         let index = doc.char_index(line, col);
         let mut st = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-        st.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(index))));
+        let range = match doc.goto_select.take() {
+            Some(end) => CCursorRange::two(CCursor::new(index), CCursor::new(end)),
+            None => {
+                ui.ctx().memory_mut(|m| m.request_focus(id));
+                CCursorRange::one(CCursor::new(index))
+            }
+        };
+        st.cursor.set_char_range(Some(range));
         st.store(ui.ctx(), id);
-        ui.ctx().memory_mut(|m| m.request_focus(id));
     }
 
     let cursor_line = doc.cursor.0;
@@ -284,7 +298,11 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
     let full_width =
         |y: f32| Rect::from_min_max(pos2(scroll.inner_rect.left(), y), pos2(scroll.inner_rect.right(), y + row_h));
 
-    // Background: the debugger's line, else the cursor's line.
+    let clip = scroll.inner_rect;
+    let first = (((clip.top() - origin.y) / row_h).floor().max(0.0)) as usize;
+    let last = ((((clip.bottom() - origin.y) / row_h).ceil()) as usize + 1).min(lines);
+
+    // Background: the debugger's line, else the cursor's line, then find matches.
     let mut bg = Vec::new();
     if response.has_focus() || state.debug_line.is_none() {
         bg.push(Shape::rect_filled(full_width(row_y(cursor_line)), 0.0, theme::CURRENT_LINE));
@@ -292,15 +310,32 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
     if let Some(line) = state.debug_line {
         bg.push(Shape::rect_filled(full_width(row_y(line)), 0.0, theme::DEBUG_LINE));
     }
+    if !state.matches.is_empty() {
+        let (from, to) = (doc.char_index(first, 0), doc.char_index(last, 0));
+        let start = state.matches.partition_point(|m| m.end < from);
+        for (k, m) in state.matches.iter().enumerate().skip(start).take_while(|(_, m)| m.start <= to) {
+            let a = galley.pos_from_cursor(CCursor::new(m.start));
+            let b = galley.pos_from_cursor(CCursor::new(m.end));
+            let rect = Rect::from_min_max(origin + a.left_top().to_vec2(), origin + vec2(b.left(), a.bottom()));
+            if state.current_match == Some(k) {
+                bg.push(Shape::rect_filled(rect.expand(1.0), 2.0, theme::ACCENT.gamma_multiply(0.45)));
+                bg.push(Shape::rect_stroke(
+                    rect.expand(1.0),
+                    2.0,
+                    Stroke::new(1.0, theme::ACCENT),
+                    StrokeKind::Outside,
+                ));
+            } else {
+                bg.push(Shape::rect_filled(rect, 2.0, theme::YELLOW.gamma_multiply(0.22)));
+            }
+        }
+    }
     painter.set(background, Shape::Vec(bg));
 
     // Gutter: numbers, breakpoints, the debug arrow. It stays put when the
     // code scrolls sideways, and is drawn over the text that scrolls under it.
-    let clip = scroll.inner_rect;
     let gutter = Rect::from_min_max(clip.left_top(), pos2(clip.left() + gutter_w, clip.bottom()));
     let gutter_resp = ui.interact(gutter, id.with("gutter"), Sense::click());
-    let first = (((clip.top() - origin.y) / row_h).floor().max(0.0)) as usize;
-    let last = ((((clip.bottom() - origin.y) / row_h).ceil()) as usize + 1).min(lines);
     let hover_line =
         gutter_resp.hover_pos().map(|p| ((p.y - origin.y) / row_h).floor().max(0.0) as usize).filter(|l| *l < lines);
     painter.rect_filled(gutter, 0.0, theme::BG_EDITOR);

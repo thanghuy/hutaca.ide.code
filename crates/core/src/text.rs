@@ -143,6 +143,31 @@ pub fn shift_lines(
         .collect()
 }
 
+/// Every match of `query` in `text`, as char ranges, at most `limit`.
+/// Case-insensitive matching folds each char to its first lowercase char, so
+/// char positions stay the same as in `text`.
+pub fn find_all(text: &str, query: &str, case_sensitive: bool, limit: usize) -> Vec<std::ops::Range<usize>> {
+    if query.is_empty() || query.contains('\n') {
+        return Vec::new();
+    }
+    let fold = |s: &str| -> String { s.chars().map(|c| c.to_lowercase().next().unwrap_or(c)).collect() };
+    let (hay, needle) = if case_sensitive { (text.to_owned(), query.to_owned()) } else { (fold(text), fold(query)) };
+    let len = needle.chars().count();
+    let mut out = Vec::new();
+    // Byte offsets in `hay` to char offsets, counted forward as matches come.
+    let (mut byte, mut ch) = (0, 0);
+    let mut from = 0;
+    while out.len() < limit {
+        let Some(found) = hay[from..].find(&needle) else { break };
+        let at = from + found;
+        ch += hay[byte..at].chars().count();
+        byte = at;
+        out.push(ch..ch + len);
+        from = at + needle.len();
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,5 +217,16 @@ mod tests {
         assert_eq!(shift_lines(old, old, &set(&[2])), set(&[2]));
         // Everything deleted: clamps to line 0.
         assert_eq!(shift_lines(old, "", &set(&[3])), set(&[0]));
+    }
+
+    #[test]
+    fn finds_in_text() {
+        let text = "Đặt order\nORDER đặt order";
+        assert_eq!(find_all(text, "order", true, 100), vec![4..9, 20..25]);
+        assert_eq!(find_all(text, "order", false, 100), vec![4..9, 10..15, 20..25]);
+        assert_eq!(find_all(text, "đặt", false, 100), vec![0..3, 16..19]);
+        assert_eq!(find_all(text, "order", false, 2).len(), 2);
+        assert!(find_all(text, "", false, 100).is_empty());
+        assert_eq!(find_all("aaaa", "aa", true, 100), vec![0..2, 2..4], "no overlaps");
     }
 }

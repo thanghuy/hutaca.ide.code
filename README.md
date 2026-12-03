@@ -53,6 +53,7 @@ Script tải **netcoredbg** và **js-debug** vào `~/.hutaca/tools`, và tùy ch
 | F5 / Ctrl+F5 / Shift+F5 | Debug (hoặc Continue) / Run / Dừng tất cả |
 | F9 | Bật/tắt breakpoint |
 | F10 / F11 / Shift+F11 | Step over / into / out |
+| Ctrl+F, F3 / Shift+F3 | Tìm trong file, kết quả sau / trước |
 | Ctrl+P | Mở nhanh file |
 | Ctrl+Shift+F | Tìm trong workspace |
 | Ctrl+S / Ctrl+W | Lưu / đóng tab |
