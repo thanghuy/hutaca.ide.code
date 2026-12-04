@@ -21,6 +21,19 @@ IDE nhẹ viết bằng Rust, chỉ để **chạy và debug** web (Angular, Rea
 
 ## Cài và chạy
 
+Tải bộ cài ở trang [Releases](https://github.com/thanghuy/hutaca.ide.code/releases/latest):
+
+| Hệ điều hành | File |
+|---|---|
+| Windows 10/11 (x64) | `Hutaca-<phiên bản>-windows-x64-setup.exe` (bộ cài: Start menu, icon desktop, thêm `hutaca` vào PATH, "Open with Hutaca" khi chuột phải thư mục), hoặc `…-portable.zip` |
+| macOS 11+ (Apple silicon và Intel) | `Hutaca-<phiên bản>-macos-universal.dmg`: kéo vào Applications |
+| Ubuntu/Debian | `hutaca_<phiên bản>_amd64.deb`: `sudo apt install ./hutaca_*_amd64.deb` |
+| Linux khác | `hutaca-<phiên bản>-linux-x64.tar.gz` |
+
+Bộ cài chưa ký số: Windows SmartScreen có thể hỏi (More info → Run anyway); macOS lần đầu mở bằng chuột phải → Open. Bộ cài do `.github/workflows/release.yml` build khi đẩy tag `v*` (script trong `packaging/`).
+
+Hoặc chạy từ mã nguồn:
+
 ```bash
 cargo run --release -p hutaca-ide -- path/to/workspace
 # hoặc thử ngay workspace mẫu giống ảnh thiết kế:

@@ -52,7 +52,12 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("Hutaca IDE")
             .with_inner_size([1440.0, 900.0])
-            .with_min_inner_size([760.0, 480.0]),
+            .with_min_inner_size([760.0, 480.0])
+            .with_icon(std::sync::Arc::new(egui::IconData {
+                rgba: include_bytes!("../assets/icon-128.rgba").to_vec(),
+                width: 128,
+                height: 128,
+            })),
         ..Default::default()
     };
     eframe::run_native("Hutaca IDE", options, Box::new(move |cc| Ok(Box::new(HutacaApp::new(cc, folder, files)))))

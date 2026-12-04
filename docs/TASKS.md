@@ -69,6 +69,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Output: dòng đều nhau, luôn cuộn theo dòng mới, chương trình thiếu thì gợi ý cài gì (dotnet → .NET SDK, ng → npm install), Stop ghi "đã dừng" chứ không báo lỗi
 - [x] Lỗi build giữ riêng theo từng cấu hình (chạy cấu hình này không xoá lỗi của cấu hình kia)
 - [x] Terminal thật (PTY, crate `hutaca-term`: portable-pty + vt100): nhiều tab, màu 16/256/truecolor, con trỏ theo chương trình, chọn chữ + copy/paste, cuộn lịch sử 10.000 dòng, Enter để mở lại shell đã thoát
+- [x] Bộ cài: Windows `.exe` (Inno Setup, icon trong exe, PATH, menu chuột phải) + zip portable, macOS `.dmg` universal (Hutaca.app, ký ad hoc), Linux `.deb` + `.tar.gz`; workflow Release build khi đẩy tag `v*`
 - [x] Giao diện làm lại: theme theo token (cỡ chữ 13/12/11, màu nhấn cam thay cho xanh mặc định của egui), thanh tiêu đề gọn, dropdown + menu riêng, tab editor, breadcrumb, thanh trạng thái, popup và toast
 - [ ] Mở trình duyệt khi dev server sẵn sàng (chỉ Run; Debug đã tự mở)
 

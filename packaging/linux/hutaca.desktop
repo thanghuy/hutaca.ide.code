@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Hutaca IDE
+GenericName=IDE
+Comment=Run and debug web and C# projects
+Exec=hutaca %F
+Icon=hutaca
+Terminal=false
+Categories=Development;IDE;
+MimeType=inode/directory;
+StartupWMClass=hutaca

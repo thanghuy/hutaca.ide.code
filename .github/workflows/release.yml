@@ -1,45 +1,110 @@
 name: Release
 
+# A tag v* builds the installers and publishes them as a GitHub release.
+# Run by hand (Actions → Release → Run workflow) to build them as artifacts only.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  build:
-    strategy:
-      matrix:
-        include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, archive: tar.gz }
-          - { os: macos-latest, target: aarch64-apple-darwin, archive: tar.gz }
-          - { os: macos-latest, target: x86_64-apple-darwin, archive: tar.gz }
-          - { os: windows-latest, target: x86_64-pc-windows-msvc, archive: zip }
-    runs-on: ${{ matrix.os }}
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Version
+        shell: bash
+        run: echo "VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_ENV"
+      - run: cargo build --release -p hutaca-ide
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Installer and portable zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          & $env:ISCC "/DAppVersion=$env:VERSION" "/DBinDir=$PWD\target\release" "/DOutDir=$PWD\dist" packaging\windows\hutaca.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $name = "Hutaca-$env:VERSION-windows-x64-portable"
+          New-Item -ItemType Directory -Force "$name\scripts" | Out-Null
+          Copy-Item target\release\hutaca.exe, README.md, LICENSE $name
+          Copy-Item scripts\install-debuggers.ps1 "$name\scripts"
+          Compress-Archive -Path $name -DestinationPath "dist\$name.zip"
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+
+  macos:
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
-      - name: Linux libraries
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
-      - run: cargo build --release -p hutaca-ide --target ${{ matrix.target }}
-      - name: Package
-        shell: bash
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build for Apple silicon and Intel
         run: |
-          name=hutaca-${GITHUB_REF_NAME}-${{ matrix.target }}
-          mkdir "$name"
-          cp README.md LICENSE "$name"/
-          cp -r scripts "$name"/
-          if [ "${{ matrix.archive }}" = zip ]; then
-            cp target/${{ matrix.target }}/release/hutaca.exe "$name"/
-            7z a "$name.zip" "$name" >/dev/null
-          else
-            cp target/${{ matrix.target }}/release/hutaca "$name"/
-            tar -czf "$name.tar.gz" "$name"
-          fi
+          echo "VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" >> "$GITHUB_ENV"
+          export MACOSX_DEPLOYMENT_TARGET=11.0
+          cargo build --release -p hutaca-ide --target aarch64-apple-darwin
+          cargo build --release -p hutaca-ide --target x86_64-apple-darwin
+          lipo -create -output hutaca \
+            target/aarch64-apple-darwin/release/hutaca \
+            target/x86_64-apple-darwin/release/hutaca
+          lipo -info hutaca
+      - run: packaging/macos/make-dmg.sh "$VERSION" hutaca dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*
+
+  linux:
+    # The oldest supported runner: the binary then runs on older glibc too.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Libraries
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - run: cargo build --release -p hutaca-ide
+      - run: packaging/linux/make-packages.sh "$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" target/release/hutaca dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: ls -l dist
       - uses: softprops/action-gh-release@v2
         with:
-          files: hutaca-*.*
+          files: dist/*
+          body: |
+            ## Tải về
+
+            | Hệ điều hành | File |
+            |---|---|
+            | Windows 10/11 (x64) | `Hutaca-*-windows-x64-setup.exe` (bộ cài), hoặc `…-portable.zip` (không cần cài) |
+            | macOS 11+ (Apple silicon và Intel) | `Hutaca-*-macos-universal.dmg` |
+            | Ubuntu/Debian | `hutaca_*_amd64.deb` (`sudo apt install ./hutaca_*_amd64.deb`) |
+            | Linux khác | `hutaca-*-linux-x64.tar.gz` |
+
+            Bộ cài chưa được ký số: Windows SmartScreen có thể hỏi lại (More info → Run anyway); trên macOS lần đầu mở bằng chuột phải → Open.
