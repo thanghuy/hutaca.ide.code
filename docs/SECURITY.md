@@ -105,6 +105,19 @@ Các lựa chọn, tính đến cuối 2026, cho một dự án mã nguồn mở
    - Secret `SIGNPATH_API_TOKEN`.
 4. Đẩy tag `v*`. Job `windows` ký `hutaca.exe` trước khi đóng gói, ký bộ cài, rồi kiểm tra chữ ký (fail nếu không hợp lệ). Không có biến trên thì vẫn build như cũ, không ký.
 
+### Cách nhanh nhất: chứng thư OV của SSL.com (ký trên cloud, eSigner)
+
+Không phải chờ duyệt dự án; chỉ chờ SSL.com xác minh danh tính (thường 1–5 ngày làm việc).
+
+1. Mua **Code Signing Certificate** (loại OV/Individual Validation) trên ssl.com, chọn ký bằng **eSigner** (cloud, không cần USB token). Nộp giấy tờ xác minh (hộ chiếu/CCCD, có thể gọi video).
+2. Khi chứng thư đã cấp: trong tài khoản SSL.com, vào đơn hàng → *Signing Credentials* → bật eSigner, đặt PIN, lấy **Credential ID** và **TOTP secret** (mã bí mật dạng QR/chuỗi base32, lấy lúc bật eSigner: lưu lại ngay).
+3. Trên GitHub (Settings → Secrets and variables → Actions → *New repository secret*), thêm 4 secret:
+   - `ES_USERNAME`: tên đăng nhập SSL.com
+   - `ES_PASSWORD`: mật khẩu SSL.com
+   - `ES_CREDENTIAL_ID`: Credential ID
+   - `ES_TOTP_SECRET`: TOTP secret
+4. Tạo tag mới. `release.yml` ký `hutaca.exe` (trước khi đóng gói), bộ cài `.exe` và MSI bằng action `sslcom/esigner-codesign`, rồi kiểm tra chữ ký.
+
 Sau khi ký: SmartScreen cần thời gian (vài trăm lượt tải) để tích lũy danh tiếng, nhưng mạng công ty có thể duyệt ngay theo publisher.
 
 ## 5. Khi vẫn bị chặn
