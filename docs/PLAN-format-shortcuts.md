@@ -83,3 +83,31 @@ Bảng lệnh liệt kê cả lệnh không có phím: *Bật/tắt format khi l
 - Test với công cụ thật (tự bỏ qua khi máy không có): Prettier, `dotnet format`, CSharpier.
 - Test app: format giữ breakpoint, format khi lưu, bỏ kết quả khi đã gõ thêm.
 - Chạy app thật trên Xvfb: Shift+Alt+F trên file TS và C#, bảng lệnh.
+
+## 5. Kết quả
+
+Đã làm đủ mục 3. `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings` sạch;
+`cargo test --workspace` xanh (core 47, app 30, runner 6, lsp 5 + 2 với server thật, cộng các crate
+khác). Test app dùng một "prettier" giả trong `node_modules/.bin` nên không phụ thuộc máy; runner có
+test với Prettier và `dotnet format` thật.
+
+Chạy app thật trên Xvfb (xdotool):
+- C# (`OrdersController.cs`, làm lệch thụt lề và khoảng trắng): Shift+Alt+F → *Đã format bằng dotnet
+  format*, Allman giữ nguyên, breakpoint dòng 25 vẫn ở dòng 25.
+- Bảng lệnh: gõ "format chuan" → *Tạo cấu hình format chuẩn* → tạo `.editorconfig`,
+  `.prettierrc.json`, `.hutaca/settings.toml`.
+- TS (`orders.component.ts`): Shift+Alt+F → Prettier theo `.prettierrc.json` vừa tạo (giữ nháy đơn,
+  thêm `;`); bật format khi lưu bằng nút `{ }`, Ctrl+Enter, gõ `this.total=0`, Ctrl+S → file trên đĩa
+  là `this.total = 0;`. Ctrl+B, Ctrl+J, Ctrl+L, Ctrl+], Ctrl+[ chạy đúng.
+
+Lỗi tìm thấy khi chạy thật và đã sửa:
+- Trên X11, Shift+Alt+F còn gửi chữ "F" vào editor (`QueryFAsync`); Alt+Shift+H (có từ trước) cũng vậy →
+  bỏ chữ gõ trong khung hình có phím tắt Alt.
+- Bấm lề trái ở dòng 25 đặt breakpoint ở dòng 24 (có từ trước): khoảng cách dòng của galley không đúng
+  bằng chiều cao dòng của font, sai số cộng dồn → tính dòng theo vị trí thật của galley (cả vùng dòng
+  đang thấy để vẽ số dòng).
+- Con trỏ giữ cột cũ khi thụt lề của dòng đổi → cột tính lại theo thụt lề mới.
+- Gõ không dấu trong bảng lệnh không ra lệnh tiếng Việt → bỏ dấu cả hai phía khi lọc.
+
+Chưa kiểm tra được: CSharpier thật (không cài được trong môi trường build), format qua language server
+C# thật (máy không có csharp-ls); đường LSP có test với server giả.

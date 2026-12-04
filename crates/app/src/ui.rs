@@ -203,10 +203,16 @@ impl HutacaApp {
                 }
             }
             let shortcut = |m: Modifiers, k: Key| KeyboardShortcut::new(m, k);
+            // Alt+letter also arrives as typed text on X11 ("F"), and on a Mac as
+            // a symbol ("Ï"): the editor must not get it.
+            let drop_typed = |i: &mut egui::InputState| i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
             if i.consume_shortcut(&shortcut(Modifiers::CTRL, Key::F12))
                 || i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::F12))
-                || i.consume_shortcut(&shortcut(Modifiers::ALT | Modifiers::SHIFT, Key::H))
             {
+                a.push(Action::ShowCallers);
+            }
+            if i.consume_shortcut(&shortcut(Modifiers::ALT | Modifiers::SHIFT, Key::H)) {
+                drop_typed(i);
                 a.push(Action::ShowCallers);
             }
             if i.consume_key(Modifiers::NONE, Key::F12) {
@@ -240,10 +246,13 @@ impl HutacaApp {
                 a.push(Action::StepInto);
             }
             // Format: Shift+Alt+F (Ctrl+Shift+I on Linux too, as in VS Code).
+            if !in_term && i.consume_shortcut(&shortcut(Modifiers::ALT | Modifiers::SHIFT, Key::F)) {
+                drop_typed(i);
+                a.push(Action::FormatDocument);
+            }
             if !in_term
-                && (i.consume_shortcut(&shortcut(Modifiers::ALT | Modifiers::SHIFT, Key::F))
-                    || cfg!(target_os = "linux")
-                        && i.consume_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::I)))
+                && cfg!(target_os = "linux")
+                && i.consume_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::I))
             {
                 a.push(Action::FormatDocument);
             }

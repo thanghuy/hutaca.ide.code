@@ -65,6 +65,27 @@ where
     hits
 }
 
+/// `text` in lower case without Vietnamese accents ("Tạo cấu hình" → "tao cau hinh"),
+/// so a command can be found by typing without them.
+pub fn fold_accents(text: &str) -> String {
+    const GROUPS: [(char, &str); 6] = [
+        ('a', "àáạảãâầấậẩẫăằắặẳẵ"),
+        ('e', "èéẹẻẽêềếệểễ"),
+        ('i', "ìíịỉĩ"),
+        ('o', "òóọỏõôồốộổỗơờớợởỡ"),
+        ('u', "ùúụủũưừứựửữ"),
+        ('y', "ỳýỵỷỹ"),
+    ];
+    text.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'đ' => 'd',
+            c if c.is_ascii() => c,
+            c => GROUPS.iter().find(|(_, all)| all.contains(c)).map_or(c, |(base, _)| *base),
+        })
+        .collect()
+}
+
 /// Fuzzy file-name match score for quick open; `None` if not all query
 /// chars appear in order. Higher is better.
 pub fn fuzzy_score(candidate: &str, query: &str) -> Option<i64> {
@@ -117,6 +138,12 @@ mod tests {
         assert_eq!(search(&files, "GetOrders", true, 100, read).len(), 1);
         assert_eq!(search(&files, "GetOrders", false, 1, read).len(), 1);
         assert!(search(&files, "", false, 10, read).is_empty());
+    }
+
+    #[test]
+    fn folds_vietnamese_accents() {
+        assert_eq!(fold_accents("Tạo cấu hình format chuẩn, Đi tới dòng"), "tao cau hinh format chuan, di toi dong");
+        assert_eq!(fold_accents("Bật/tắt ỹ"), "bat/tat y");
     }
 
     #[test]

@@ -34,7 +34,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] So sánh với ảnh thiết kế bằng ảnh chụp tự động (Xvfb + xdotool)
 - [x] Cửa sổ nhỏ (760×480): khung bên ẩn được, khung bên và khung dưới co theo cửa sổ
 - [ ] Thanh tab cuộn ngang khi quá nhiều tab
-- [ ] Hiện ⌘ thay cho Ctrl trong chú thích phím trên macOS
+- [~] Hiện ⌘ thay cho Ctrl trong chú thích phím trên macOS: bảng lệnh đã ghi kiểu Mac (⇧⌘P); vài chú thích khác vẫn ghi Ctrl
 
 ## 3. Editor (tối thiểu, vì AI viết code)
 
@@ -52,6 +52,9 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Đi tới dòng (Ctrl+G, hoặc bấm Dòng/Cột ở thanh trạng thái), lưu tất cả (Ctrl+Alt+S)
 - [x] Explorer: tạo file/thư mục (cả thư mục rỗng hiện trong cây), đổi tên, xoá (hỏi trước), copy đường dẫn; tab, breakpoint, thư mục đang mở đi theo khi đổi tên
 - [x] Menu chuột phải tab: đóng, đóng tab khác / bên phải / đã lưu (giữ tab chưa lưu), copy đường dẫn, hiện trong Explorer
+- [x] Format chuẩn (Shift+Alt+F): Prettier cho web (workspace rồi PATH, rồi LSP), C# qua language server hoặc `dotnet format whitespace` theo `.editorconfig`; format cả văn bản chưa lưu, chạy nền, bỏ kết quả nếu đã gõ thêm; breakpoint và con trỏ đi theo dòng (diff theo dòng bỏ qua khoảng trắng); format khi lưu; lệnh tạo `.editorconfig` / `.prettierrc.json` / `.hutaca/settings.toml` chuẩn (không ghi đè)
+- [~] CSharpier: chọn đúng lệnh theo phiên bản (`dotnet csharpier format` ≥ 1.0, `dotnet csharpier` 0.x, công cụ toàn cục), có test chọn công cụ; chưa chạy với CSharpier thật (môi trường build không cài được)
+- [x] Bảng lệnh (Ctrl+Shift+P, F1): mọi lệnh kèm phím tắt, lọc mờ, gõ không dấu được; phím VS Code: Ctrl+Enter / Ctrl+Shift+Enter, Ctrl+L, Ctrl+] / Ctrl+[, Ctrl+Tab / Ctrl+PageUp/PageDown, Ctrl+B, Ctrl+J, Ctrl+Shift+E/D/G
 - [ ] Tab trong ô Tìm nhảy sang ô Thay bằng
 - [x] Breakpoint tự dời khi thêm/xóa dòng phía trên (gửi lại cho debugger nếu đang debug)
 - [ ] Tô màu theo vùng nhìn thấy cho file rất lớn (hiện tô cả file, có cache theo revision)
@@ -110,7 +113,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 
 ## 8. Kiểm tra
 
-- [x] Test đơn vị: rpc 5, core 41 (thêm lệnh soạn thảo, thay thế, thao tác file), runner 4, lsp 4, dap 3, term 8 (shell thật: lệnh, resize, Ctrl+C, scrollback, phím), app 26 (đồng bộ với đĩa, thay thế, Explorer tạo/đổi tên/xoá, tab, đi tới dòng, phím editor chạy qua egui thật; workspace mẫu `examples/onetech`: Ctrl+F12, F12, từ khoá, breakpoint đi theo dòng, tìm trong file, run + Problems theo cấu hình, Stop, chương trình thiếu, terminal, đóng tab chưa lưu)
+- [x] Test đơn vị: rpc 5, core 47 (lệnh soạn thảo, thay thế, thao tác file, chọn công cụ format, ánh xạ dòng sau format, cấu hình chuẩn, bỏ dấu tiếng Việt), runner 6 (cả Prettier và `dotnet format` thật, tự bỏ qua khi máy không có), lsp 5 (formatting với server giả), dap 3, term 8 (shell thật: lệnh, resize, Ctrl+C, scrollback, phím), app 30 (format giữ breakpoint, format khi lưu, bỏ kết quả cũ, tạo cấu hình, bảng lệnh; đồng bộ với đĩa, thay thế, Explorer tạo/đổi tên/xoá, tab, đi tới dòng, phím editor chạy qua egui thật; workspace mẫu `examples/onetech`: Ctrl+F12, F12, từ khoá, breakpoint đi theo dòng, tìm trong file, run + Problems theo cấu hình, Stop, chương trình thiếu, terminal, đóng tab chưa lưu)
 - [x] Test với language server thật (`crates/lsp/tests/real_servers.rs`, tự bỏ qua khi máy không có)
 - [x] Workspace mẫu `examples/onetech` giống ảnh thiết kế (OneApi .NET, web-admin Angular, web-shop React)
 - [x] Ảnh chụp giao diện so với thiết kế (agent kiểm tra riêng; các lỗi nó tìm thấy đã sửa: khung tìm kiếm tự nở, Ctrl+Shift+F / Ctrl+` không nhận phím, Output lệch dòng và không cuộn theo, F12 báo sai thông điệp, Stop báo lỗi, chạy một cấu hình xoá lỗi của cấu hình khác, thoát mất file chưa lưu, Ctrl+O im lặng khi không có portal)

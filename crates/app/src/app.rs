@@ -914,6 +914,7 @@ impl HutacaApp {
     fn apply_format(&mut self, i: usize, text: String) {
         let mapper = hutaca_core::text::LineMapper::new(&self.docs[i].text, &text);
         let (line, column) = self.docs[i].cursor;
+        let old_line = self.docs[i].line_text(line).to_string();
         self.docs[i].set_text(text);
         let path = self.docs[i].path.clone();
         if let Some(set) = self.breakpoints.get(&path) {
@@ -926,7 +927,12 @@ impl HutacaApp {
             }
         }
         if self.active == Some(i) {
-            self.docs[i].goto = Some((mapper.map(line), column));
+            // Same place in the line's text when its indentation changed.
+            let indent = |t: &str| t.chars().take_while(|c| c.is_whitespace()).count();
+            let new_line = mapper.map(line);
+            let (was, now) = (indent(&old_line), indent(self.docs[i].line_text(new_line)));
+            let column = if column >= was { column - was + now } else { column.min(now) };
+            self.docs[i].goto = Some((new_line, column));
         }
     }
 
@@ -1076,15 +1082,18 @@ impl HutacaApp {
 
     /// The palette's rows for what was typed, best first.
     pub fn palette_matches(&self, query: &str) -> Vec<PaletteCommand> {
+        use hutaca_core::search::{fold_accents, fuzzy_score};
+        // Without accents or spaces: "format chuan" finds "Tạo cấu hình format chuẩn".
+        let query: String = fold_accents(query).chars().filter(|c| !c.is_whitespace()).collect();
         let mut scored: Vec<(i64, usize, PaletteCommand)> = self
             .palette_commands()
             .into_iter()
             .enumerate()
             .filter_map(|(k, c)| {
-                hutaca_core::search::fuzzy_score(&c.label.replace(['/', '\\'], " "), query.trim()).map(|s| (s, k, c))
+                fuzzy_score(&fold_accents(&c.label).replace(['/', '\\'], " "), &query).map(|s| (s, k, c))
             })
             .collect();
-        if !query.trim().is_empty() {
+        if !query.is_empty() {
             scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
         }
         scored.into_iter().map(|(_, _, c)| c).collect()
@@ -2968,13 +2977,13 @@ mod tests {
         app.open_file(&file, None);
         let path = app.docs[0].path.clone();
         app.toggle_breakpoint(path.clone(), 1);
-        app.docs[0].cursor = (1, 3);
+        app.docs[0].cursor = (1, 3); // after "\tb("
         app.apply(Action::FormatDocument);
         assert_eq!(app.formatting.get(&path), Some(&"Prettier"));
         wait(&mut app, |a| a.formatting.is_empty());
         assert_eq!(app.docs[0].text, "// formatted\n  a();\n  b();\n  c();\n");
         assert_eq!(app.breakpoints[&path], BTreeSet::from([2]), "the breakpoint follows b()");
-        assert_eq!(app.docs[0].goto, Some((2, 3)), "so does the cursor");
+        assert_eq!(app.docs[0].goto, Some((2, 4)), "so does the cursor, after \"  b(\"");
         assert!(app.docs[0].is_dirty(), "formatting doesn't save");
         assert!(app.status.as_ref().unwrap().0.contains("Formatted a.ts with Prettier"));
 
@@ -3047,6 +3056,10 @@ mod tests {
             assert_eq!(keys("Show Explorer").as_deref(), Some("Ctrl+Shift+E"));
         }
         assert!(labels(&app, "zzzz").is_empty());
+        app.lang = Lang::Vi;
+        assert_eq!(labels(&app, "format chuan")[0], "Tạo cấu hình format chuẩn (.editorconfig, .prettierrc.json)");
+        assert_eq!(labels(&app, "di toi dong")[0], "Đi tới dòng…");
+        app.lang = Lang::En;
 
         app.apply(Action::EditorCommand(Command::SelectLine));
         assert_eq!(app.docs[1].pending_command, Some(Command::SelectLine), "runs in the editor next frame");

@@ -490,8 +490,21 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
         |y: f32| Rect::from_min_max(pos2(scroll.inner_rect.left(), y), pos2(scroll.inner_rect.right(), y + row_h));
 
     let clip = scroll.inner_rect;
-    let first = (((clip.top() - origin.y) / row_h).floor().max(0.0)) as usize;
-    let last = ((((clip.bottom() - origin.y) / row_h).ceil()) as usize + 1).min(lines);
+    // From the galley's own rows: its line spacing isn't exactly `row_h`, and
+    // the difference adds up far down a file.
+    let line_at = |y: f32| {
+        let y = y - origin.y;
+        match galley.rows.len() {
+            0 => (y / row_h).floor().max(0.0) as usize,
+            n => {
+                let i = galley.rows.partition_point(|r| r.pos.y <= y).saturating_sub(1);
+                // Below the last line: no line.
+                if i == n - 1 && y >= galley.rows[i].pos.y + row_h { n } else { i }
+            }
+        }
+    };
+    let first = line_at(clip.top());
+    let last = (line_at(clip.bottom()) + 2).min(lines);
 
     // Background: the debugger's line, else the cursor's line, then find matches.
     let mut bg = Vec::new();
@@ -527,8 +540,7 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
     // code scrolls sideways, and is drawn over the text that scrolls under it.
     let gutter = Rect::from_min_max(clip.left_top(), pos2(clip.left() + gutter_w, clip.bottom()));
     let gutter_resp = ui.interact(gutter, id.with("gutter"), Sense::click());
-    let hover_line =
-        gutter_resp.hover_pos().map(|p| ((p.y - origin.y) / row_h).floor().max(0.0) as usize).filter(|l| *l < lines);
+    let hover_line = gutter_resp.hover_pos().map(|p| line_at(p.y)).filter(|l| *l < lines);
     painter.rect_filled(gutter, 0.0, theme::BG_EDITOR);
     for line in first..last {
         let y = row_y(line);
