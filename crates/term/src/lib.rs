@@ -102,7 +102,9 @@ pub struct Terminal {
     parser: Arc<Mutex<vt100::Parser<Hooks>>>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     master: Mutex<Box<dyn MasterPty + Send>>,
-    child: Mutex<Box<dyn portable_pty::Child + Send + Sync>>,
+    killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
+    /// The shell's exit code, set by the thread that waits for it.
+    exit: Arc<Mutex<Option<u32>>>,
     alive: Arc<AtomicBool>,
     /// Bumped on every chunk of output.
     generation: Arc<AtomicU64>,
@@ -132,7 +134,8 @@ impl Terminal {
         for (k, v) in &spec.env {
             cmd.env(k, v);
         }
-        let child = pair.slave.spawn_command(cmd).map_err(other)?;
+        let mut child = pair.slave.spawn_command(cmd).map_err(other)?;
+        let killer = child.clone_killer();
         // The child holds the other end now; ours must close, or the reader
         // never sees the end when the shell exits.
         drop(pair.slave);
@@ -148,8 +151,8 @@ impl Terminal {
         let alive = Arc::new(AtomicBool::new(true));
         let generation = Arc::new(AtomicU64::new(0));
         {
-            let (parser, writer, alive, generation) =
-                (parser.clone(), writer.clone(), alive.clone(), generation.clone());
+            let (parser, writer, alive, generation, waker) =
+                (parser.clone(), writer.clone(), alive.clone(), generation.clone(), waker.clone());
             thread::Builder::new().name("hutaca-term-reader".into()).spawn(move || {
                 let mut buf = vec![0u8; 64 * 1024];
                 loop {
@@ -175,11 +178,25 @@ impl Terminal {
                 waker();
             })?;
         }
+        // Wait for the shell itself: on Windows the pseudo-console keeps the
+        // output pipe open after the shell exits, so the reader never ends.
+        let exit = Arc::new(Mutex::new(None));
+        {
+            let (exit, alive, generation) = (exit.clone(), alive.clone(), generation.clone());
+            thread::Builder::new().name("hutaca-term-wait".into()).spawn(move || {
+                let code = child.wait().map(|s| s.exit_code()).unwrap_or(1);
+                *exit.lock().unwrap() = Some(code);
+                alive.store(false, Ordering::SeqCst);
+                generation.fetch_add(1, Ordering::SeqCst);
+                waker();
+            })?;
+        }
         Ok(Self {
             parser,
             writer,
             master: Mutex::new(pair.master),
-            child: Mutex::new(child),
+            killer: Mutex::new(killer),
+            exit,
             alive,
             generation,
             size: Mutex::new((rows, cols)),
@@ -273,7 +290,7 @@ impl Terminal {
         if self.is_alive() {
             return None;
         }
-        self.child.lock().ok()?.try_wait().ok().flatten().map(|s| s.exit_code())
+        *self.exit.lock().ok()?
     }
 
     /// Changes whenever the screen may have changed.
@@ -282,7 +299,7 @@ impl Terminal {
     }
 
     pub fn kill(&self) {
-        if let Ok(mut c) = self.child.lock() {
+        if let Ok(mut c) = self.killer.lock() {
             let _ = c.kill();
         }
     }
@@ -357,6 +374,7 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(10), "shell didn't exit");
             thread::sleep(Duration::from_millis(30));
         }
+        assert_eq!(t.exit_code(), Some(0));
     }
 
     #[cfg(unix)]
