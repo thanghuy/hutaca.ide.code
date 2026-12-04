@@ -3,17 +3,22 @@
 use egui::{Color32, CornerRadius, FontFamily, FontId, Margin, Stroke, TextStyle, Theme, Visuals};
 use hutaca_core::TokenKind;
 
-pub const BG_TITLE: Color32 = Color32::from_rgb(0x16, 0x17, 0x1b);
-pub const BG_ACTIVITY: Color32 = Color32::from_rgb(0x18, 0x19, 0x1e);
-pub const BG_PANEL: Color32 = Color32::from_rgb(0x1c, 0x1e, 0x24);
-pub const BG_EDITOR: Color32 = Color32::from_rgb(0x1a, 0x1c, 0x21);
-pub const BG_CARD: Color32 = Color32::from_rgb(0x23, 0x26, 0x2d);
-pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(0x29, 0x2c, 0x34);
-pub const BG_INPUT: Color32 = Color32::from_rgb(0x14, 0x15, 0x19);
-pub const BORDER: Color32 = Color32::from_rgb(0x2c, 0x2f, 0x37);
-pub const TEXT: Color32 = Color32::from_rgb(0xd7, 0xda, 0xe0);
-pub const TEXT_WEAK: Color32 = Color32::from_rgb(0x8a, 0x90, 0x9b);
-pub const TEXT_FAINT: Color32 = Color32::from_rgb(0x5c, 0x62, 0x6d);
+pub const BG_TITLE: Color32 = Color32::from_rgb(0x14, 0x15, 0x19);
+pub const BG_ACTIVITY: Color32 = Color32::from_rgb(0x14, 0x15, 0x19);
+pub const BG_PANEL: Color32 = Color32::from_rgb(0x19, 0x1b, 0x20);
+pub const BG_EDITOR: Color32 = Color32::from_rgb(0x1c, 0x1e, 0x23);
+pub const BG_CARD: Color32 = Color32::from_rgb(0x22, 0x25, 0x2b);
+pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(0x28, 0x2b, 0x32);
+/// Rows and icon buttons under the pointer.
+pub const BG_HOVER: Color32 = Color32::from_rgb(0x26, 0x29, 0x30);
+/// Pressed, or the selected row.
+pub const BG_ACTIVE: Color32 = Color32::from_rgb(0x2e, 0x32, 0x3a);
+pub const BG_INPUT: Color32 = Color32::from_rgb(0x12, 0x13, 0x17);
+pub const BORDER: Color32 = Color32::from_rgb(0x2a, 0x2d, 0x34);
+pub const BORDER_STRONG: Color32 = Color32::from_rgb(0x3a, 0x3e, 0x47);
+pub const TEXT: Color32 = Color32::from_rgb(0xd8, 0xdb, 0xe1);
+pub const TEXT_WEAK: Color32 = Color32::from_rgb(0x93, 0x99, 0xa5);
+pub const TEXT_FAINT: Color32 = Color32::from_rgb(0x62, 0x68, 0x73);
 pub const ACCENT: Color32 = Color32::from_rgb(0xf0, 0x74, 0x2b);
 pub const GREEN: Color32 = Color32::from_rgb(0x3f, 0xc1, 0x5c);
 pub const RED: Color32 = Color32::from_rgb(0xe5, 0x53, 0x4b);
@@ -21,9 +26,14 @@ pub const YELLOW: Color32 = Color32::from_rgb(0xe2, 0xb3, 0x40);
 pub const BLUE: Color32 = Color32::from_rgb(0x61, 0xaf, 0xef);
 pub const PURPLE: Color32 = Color32::from_rgb(0xa9, 0x7b, 0xe0);
 pub const DEBUG_LINE: Color32 = Color32::from_rgba_premultiplied(0x4a, 0x3d, 0x10, 0xb0);
-pub const CURRENT_LINE: Color32 = Color32::from_rgba_premultiplied(0x22, 0x24, 0x2b, 0xff);
+pub const CURRENT_LINE: Color32 = Color32::from_rgba_premultiplied(0x23, 0x26, 0x2c, 0xff);
 
-pub const CODE_SIZE: f32 = 14.5;
+/// Type scale: body text, secondary text, section captions (upper case), code.
+pub const FS_UI: f32 = 13.0;
+pub const FS_SMALL: f32 = 12.0;
+pub const FS_CAPS: f32 = 11.0;
+pub const CODE_SIZE: f32 = 14.0;
+pub const TERM_SIZE: f32 = 13.5;
 
 /// Inter SemiBold, for titles and names.
 pub fn bold() -> FontFamily {
@@ -64,6 +74,51 @@ pub fn code_font() -> FontId {
     FontId::new(CODE_SIZE, FontFamily::Monospace)
 }
 
+pub fn term_font() -> FontId {
+    FontId::new(TERM_SIZE, FontFamily::Monospace)
+}
+
+/// A section caption: SMALL CAPS-like, spaced, faint.
+pub fn caps(text: &str) -> egui::RichText {
+    egui::RichText::new(text.to_uppercase()).size(FS_CAPS).color(TEXT_FAINT).extra_letter_spacing(0.7)
+}
+
+/// The terminal's 16 colors, matched to the editor's.
+pub const ANSI: [Color32; 16] = [
+    Color32::from_rgb(0x2a, 0x2e, 0x36),
+    Color32::from_rgb(0xe0, 0x6c, 0x75),
+    Color32::from_rgb(0x98, 0xc3, 0x79),
+    Color32::from_rgb(0xe5, 0xc0, 0x7b),
+    Color32::from_rgb(0x61, 0xaf, 0xef),
+    Color32::from_rgb(0xc6, 0x78, 0xdd),
+    Color32::from_rgb(0x56, 0xb6, 0xc2),
+    Color32::from_rgb(0xb8, 0xbe, 0xc8),
+    Color32::from_rgb(0x5c, 0x63, 0x70),
+    Color32::from_rgb(0xf0, 0x80, 0x88),
+    Color32::from_rgb(0xae, 0xd9, 0x8e),
+    Color32::from_rgb(0xf2, 0xd0, 0x92),
+    Color32::from_rgb(0x82, 0xc1, 0xf5),
+    Color32::from_rgb(0xd6, 0x92, 0xe9),
+    Color32::from_rgb(0x70, 0xcb, 0xd6),
+    Color32::from_rgb(0xec, 0xee, 0xf2),
+];
+
+/// xterm's 256-color palette: the 16 above, a 6×6×6 cube, 24 greys.
+pub fn ansi_color(i: u8) -> Color32 {
+    match i {
+        0..=15 => ANSI[i as usize],
+        16..=231 => {
+            let i = i - 16;
+            let level = |v: u8| if v == 0 { 0 } else { 55 + v * 40 };
+            Color32::from_rgb(level(i / 36), level((i / 6) % 6), level(i % 6))
+        }
+        _ => {
+            let v = 8 + (i - 232) * 10;
+            Color32::from_rgb(v, v, v)
+        }
+    }
+}
+
 pub fn token_color(kind: TokenKind) -> Color32 {
     match kind {
         TokenKind::Keyword => Color32::from_rgb(0xe8, 0xa0, 0x3c),
@@ -86,42 +141,65 @@ pub fn apply(ctx: &egui::Context) {
     visuals.window_fill = BG_CARD;
     visuals.extreme_bg_color = BG_INPUT;
     visuals.faint_bg_color = BG_CARD;
-    visuals.window_stroke = Stroke::new(1.0, BORDER);
+    visuals.window_stroke = Stroke::new(1.0, BORDER_STRONG);
     visuals.window_corner_radius = CornerRadius::same(10);
     visuals.menu_corner_radius = CornerRadius::same(8);
+    visuals.window_shadow =
+        egui::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(130) };
+    visuals.popup_shadow = egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(110) };
     visuals.hyperlink_color = BLUE;
-    visuals.selection.bg_fill = Color32::from_rgb(0x2f, 0x4a, 0x6e);
-    visuals.selection.stroke = Stroke::new(1.0, TEXT);
+    // Selections and focus in the accent, not egui's blue.
+    visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(0xf0, 0x74, 0x2b, 0x55);
+    visuals.selection.stroke = Stroke::new(1.0, ACCENT);
+    visuals.text_cursor.stroke = Stroke::new(2.0, TEXT);
     visuals.override_text_color = None;
+    visuals.collapsing_header_frame = false;
     let w = &mut visuals.widgets;
+    w.noninteractive.bg_fill = BG_PANEL;
     w.noninteractive.bg_stroke = Stroke::new(1.0, BORDER);
     w.noninteractive.fg_stroke = Stroke::new(1.0, TEXT);
-    w.inactive.bg_fill = BG_CARD;
+    w.inactive.bg_fill = BG_INPUT;
     w.inactive.weak_bg_fill = BG_CARD;
+    w.inactive.bg_stroke = Stroke::new(1.0, BORDER);
     w.inactive.fg_stroke = Stroke::new(1.0, TEXT);
-    w.hovered.bg_fill = BG_CARD_HOVER;
-    w.hovered.weak_bg_fill = BG_CARD_HOVER;
-    w.hovered.bg_stroke = Stroke::new(1.0, BORDER);
-    w.active.bg_fill = BG_CARD_HOVER;
-    w.active.weak_bg_fill = BG_CARD_HOVER;
+    w.hovered.bg_fill = BG_HOVER;
+    w.hovered.weak_bg_fill = BG_HOVER;
+    w.hovered.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
+    w.hovered.fg_stroke = Stroke::new(1.0, TEXT);
+    w.active.bg_fill = BG_ACTIVE;
+    w.active.weak_bg_fill = BG_ACTIVE;
+    w.active.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
+    w.active.fg_stroke = Stroke::new(1.0, TEXT);
+    w.open.bg_fill = BG_HOVER;
+    w.open.weak_bg_fill = BG_HOVER;
+    w.open.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
     for wv in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open, &mut w.noninteractive] {
         wv.corner_radius = CornerRadius::same(6);
+        // Buttons don't grow under the pointer.
+        wv.expansion = 0.0;
     }
     ctx.set_visuals_of(Theme::Dark, visuals);
     ctx.all_styles_mut(|style| {
         style.text_styles = [
-            (TextStyle::Small, FontId::new(11.5, FontFamily::Proportional)),
-            (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
-            (TextStyle::Button, FontId::new(14.0, FontFamily::Proportional)),
-            (TextStyle::Heading, FontId::new(17.0, FontFamily::Proportional)),
-            (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
+            (TextStyle::Small, FontId::new(FS_SMALL, FontFamily::Proportional)),
+            (TextStyle::Body, FontId::new(FS_UI, FontFamily::Proportional)),
+            (TextStyle::Button, FontId::new(FS_UI, FontFamily::Proportional)),
+            (TextStyle::Heading, FontId::new(15.0, FontFamily::Proportional)),
+            (TextStyle::Monospace, FontId::new(12.5, FontFamily::Monospace)),
         ]
         .into();
-        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
-        style.spacing.button_padding = egui::vec2(8.0, 4.0);
+        style.spacing.item_spacing = egui::vec2(8.0, 4.0);
+        style.spacing.button_padding = egui::vec2(10.0, 4.0);
+        style.spacing.interact_size = egui::vec2(24.0, 24.0);
         style.spacing.menu_margin = Margin::same(6);
-        style.spacing.scroll.bar_width = 8.0;
-        style.spacing.scroll.floating = true;
+        style.spacing.window_margin = Margin::same(14);
+        style.spacing.indent = 14.0;
+        style.spacing.scroll = egui::style::ScrollStyle {
+            bar_width: 8.0,
+            floating_width: 4.0,
+            floating_allocated_width: 0.0,
+            ..egui::style::ScrollStyle::floating()
+        };
         style.interaction.tooltip_delay = 0.35;
     });
 }

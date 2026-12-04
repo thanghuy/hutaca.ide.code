@@ -68,7 +68,8 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Terminal đơn giản (chạy lệnh, `cd`, `clear`)
 - [x] Output: dòng đều nhau, luôn cuộn theo dòng mới, chương trình thiếu thì gợi ý cài gì (dotnet → .NET SDK, ng → npm install), Stop ghi "đã dừng" chứ không báo lỗi
 - [x] Lỗi build giữ riêng theo từng cấu hình (chạy cấu hình này không xoá lỗi của cấu hình kia)
-- [ ] Terminal thật (PTY) cho chương trình tương tác
+- [x] Terminal thật (PTY, crate `hutaca-term`: portable-pty + vt100): nhiều tab, màu 16/256/truecolor, con trỏ theo chương trình, chọn chữ + copy/paste, cuộn lịch sử 10.000 dòng, Enter để mở lại shell đã thoát
+- [x] Giao diện làm lại: theme theo token (cỡ chữ 13/12/11, màu nhấn cam thay cho xanh mặc định của egui), thanh tiêu đề gọn, dropdown + menu riêng, tab editor, breadcrumb, thanh trạng thái, popup và toast
 - [ ] Mở trình duyệt khi dev server sẵn sàng (chỉ Run; Debug đã tự mở)
 
 ## 6. Debug (DAP)
@@ -97,7 +98,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 
 ## 8. Kiểm tra
 
-- [x] Test đơn vị: rpc 5, core 33, runner 4, lsp 4, dap 3, app 18 (workspace mẫu `examples/onetech`: Ctrl+F12, F12, từ khoá, breakpoint đi theo dòng, tìm trong file, run + Problems theo cấu hình, Stop, chương trình thiếu, terminal, đóng tab chưa lưu)
+- [x] Test đơn vị: rpc 5, core 33, runner 4, lsp 4, dap 3, term 8 (shell thật: lệnh, resize, Ctrl+C, scrollback, phím), app 21 (workspace mẫu `examples/onetech`: Ctrl+F12, F12, từ khoá, breakpoint đi theo dòng, tìm trong file, run + Problems theo cấu hình, Stop, chương trình thiếu, terminal, đóng tab chưa lưu)
 - [x] Test với language server thật (`crates/lsp/tests/real_servers.rs`, tự bỏ qua khi máy không có)
 - [x] Workspace mẫu `examples/onetech` giống ảnh thiết kế (OneApi .NET, web-admin Angular, web-shop React)
 - [x] Ảnh chụp giao diện so với thiết kế (agent kiểm tra riêng; các lỗi nó tìm thấy đã sửa: khung tìm kiếm tự nở, Ctrl+Shift+F / Ctrl+` không nhận phím, Output lệch dòng và không cuộn theo, F12 báo sai thông điệp, Stop báo lỗi, chạy một cấu hình xoá lỗi của cấu hình khác, thoát mất file chưa lưu, Ctrl+O im lặng khi không có portal)

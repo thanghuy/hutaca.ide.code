@@ -7,6 +7,7 @@
 mod app;
 mod editor;
 mod icons;
+mod termview;
 mod theme;
 mod ui;
 

@@ -1,0 +1,13 @@
+[package]
+name = "hutaca-term"
+description = "A terminal: a shell in a pseudo-terminal, its screen kept by a VT100 parser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+hutaca-core.workspace = true
+portable-pty = "0.9"
+vt100 = "0.18"

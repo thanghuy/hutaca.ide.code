@@ -83,6 +83,28 @@ impl Language {
         }
     }
 
+    /// The name shown in the status bar.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::CSharp => "C#",
+            Self::Razor => "Razor",
+            Self::TypeScript => "TypeScript",
+            Self::Tsx => "TypeScript JSX",
+            Self::JavaScript => "JavaScript",
+            Self::Jsx => "JavaScript JSX",
+            Self::Html => "HTML",
+            Self::Css => "CSS",
+            Self::Scss => "SCSS",
+            Self::Json => "JSON",
+            Self::Xml => "XML",
+            Self::Markdown => "Markdown",
+            Self::Yaml => "YAML",
+            Self::Toml => "TOML",
+            Self::Sql => "SQL",
+            Self::Plain => "Plain text",
+        }
+    }
+
     /// The short badge shown on editor tabs.
     pub fn badge(self) -> &'static str {
         match self {

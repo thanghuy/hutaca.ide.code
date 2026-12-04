@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use egui::{
     Align, Align2, Color32, CornerRadius, Frame, Id, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, Panel,
-    RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, UiBuilder, vec2,
+    Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, UiBuilder, vec2,
 };
 use hutaca_core::lang::Family;
 use hutaca_core::workspace::{TreeNode, breadcrumb};
@@ -15,12 +15,129 @@ use hutaca_core::{ConfigKind, Severity};
 use crate::app::{Action, Activity, BottomTab, HutacaApp, Lang, ListKind, VarNode};
 use crate::editor::{self, EditorAction, EditorState};
 use crate::icons::{self, Icon};
+use crate::termview;
 use crate::theme;
 
+/// A section caption inside a side panel.
 fn section(ui: &mut Ui, text: &str) {
-    ui.add_space(6.0);
-    ui.label(RichText::new(text.to_uppercase()).size(11.5).color(theme::TEXT_WEAK).extra_letter_spacing(0.8));
-    ui.add_space(2.0);
+    ui.add_space(12.0);
+    ui.label(theme::caps(text));
+    ui.add_space(3.0);
+}
+
+/// A faint line of help text.
+fn hint(ui: &mut Ui, text: &str) {
+    ui.add(Label::new(RichText::new(text).color(theme::TEXT_FAINT).size(theme::FS_SMALL)).wrap());
+}
+
+/// A full-width list row with hover and selected backgrounds.
+fn row(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    selected: bool,
+    add: impl FnOnce(&mut Ui),
+) -> egui::Response {
+    ui.scope_builder(UiBuilder::new().id_salt(id).sense(Sense::click()), |ui| {
+        let hovered = ui.response().hovered();
+        let fill = if selected {
+            theme::BG_ACTIVE
+        } else if hovered {
+            theme::BG_HOVER
+        } else {
+            Color32::TRANSPARENT
+        };
+        Frame::new().fill(fill).corner_radius(5).inner_margin(Margin::symmetric(6, 3)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                add(ui)
+            });
+        });
+    })
+    .response
+}
+
+/// A status dot.
+fn dot(ui: &mut Ui, color: Color32) {
+    let (r, _) = ui.allocate_exact_size(vec2(8.0, 16.0), Sense::hover());
+    ui.painter().circle_filled(r.center(), 3.5, color);
+}
+
+/// A borderless button that opens a menu: an optional icon, a label, a faint
+/// detail and a chevron. Pair it with `egui::Popup::menu`.
+fn dropdown(
+    ui: &mut Ui,
+    icon: Option<Icon>,
+    label: &str,
+    detail: Option<&str>,
+    icon_color: Color32,
+    min_w: f32,
+) -> egui::Response {
+    let painter = ui.painter().clone();
+    let main = painter.layout_no_wrap(label.to_string(), egui::FontId::proportional(theme::FS_UI), theme::TEXT);
+    let detail = detail
+        .map(|d| painter.layout_no_wrap(d.to_string(), egui::FontId::proportional(theme::FS_SMALL), theme::TEXT_FAINT));
+    let icon_w = if icon.is_some() { 20.0 } else { 0.0 };
+    let detail_w = detail.as_ref().map_or(0.0, |g| g.size().x + 6.0);
+    let w = (10.0 + icon_w + main.size().x + detail_w + 26.0).max(min_w);
+    let (rect, r) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
+    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&r));
+    if r.hovered() || open {
+        painter.rect_filled(rect, 6.0, if open { theme::BG_ACTIVE } else { theme::BG_HOVER });
+    }
+    let mut x = rect.left() + 10.0;
+    if let Some(icon) = icon {
+        let size = if icon == Icon::Dot { 12.0 } else { 15.0 };
+        icons::paint(
+            &painter,
+            icon,
+            Rect::from_center_size(egui::pos2(x + 7.0, rect.center().y), vec2(size, size)),
+            icon_color,
+        );
+        x += icon_w;
+    }
+    let main_w = main.size().x;
+    painter.galley(egui::pos2(x, rect.center().y - main.size().y / 2.0), main, theme::TEXT);
+    x += main_w + 6.0;
+    if let Some(d) = detail {
+        painter.galley(egui::pos2(x, rect.center().y - d.size().y / 2.0 + 0.5), d, theme::TEXT_FAINT);
+    }
+    icons::paint(
+        &painter,
+        Icon::Chevron,
+        Rect::from_center_size(egui::pos2(rect.right() - 13.0, rect.center().y), vec2(13.0, 13.0)),
+        theme::TEXT_WEAK,
+    );
+    r.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// The main action of a dialog, in the accent.
+fn primary_button(text: &str) -> egui::Button<'_> {
+    egui::Button::new(RichText::new(text).color(Color32::WHITE))
+        .fill(theme::ACCENT)
+        .stroke(Stroke::NONE)
+        .min_size(vec2(80.0, 28.0))
+}
+
+/// A key cap, for shortcuts.
+fn kbd(ui: &mut Ui, key: &str) {
+    let galley =
+        ui.painter().layout_no_wrap(key.to_string(), egui::FontId::new(11.5, egui::FontFamily::Monospace), theme::TEXT);
+    let size = vec2(galley.size().x + 12.0, 20.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect(rect, 4.0, theme::BG_CARD, Stroke::new(1.0, theme::BORDER_STRONG), egui::StrokeKind::Inside);
+    ui.painter().hline(rect.x_range().shrink(2.0), rect.bottom() - 1.0, Stroke::new(1.0, theme::BORDER_STRONG));
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, theme::TEXT);
+}
+
+/// A small rounded count: the problems badge.
+fn badge(ui: &mut Ui, text: &str, color: Color32) {
+    let font = egui::FontId::proportional(10.5);
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font, theme::BG_TITLE);
+    let size = vec2((galley.size().x + 10.0).max(17.0), 16.0);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(rect, 8.0, color);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, theme::BG_TITLE);
 }
 
 fn mono(text: impl Into<String>, color: Color32) -> RichText {
@@ -46,6 +163,7 @@ impl HutacaApp {
         self.poll();
         self.shortcuts(&ctx);
         self.titlebar(ui);
+        self.status_bar(ui);
         self.activity_bar(ui);
         self.sidebar(ui);
         self.bottom_panel(ui);
@@ -59,6 +177,10 @@ impl HutacaApp {
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let popup_open = self.list.is_some() || self.quick_open.is_some() || self.confirm_close.is_some();
+        // A focused terminal keeps Ctrl+letter keys (Ctrl+W, Ctrl+P, Ctrl+F are
+        // the shell's), F3 and Esc. On a Mac the app's shortcuts use Cmd instead.
+        let in_term = self.terminal_focused && self.bottom_tab == BottomTab::Terminal;
+        let app_keys = !in_term || cfg!(target_os = "macos");
         let mut a = Vec::new();
         ctx.input_mut(|i| {
             if std::env::var_os("HUTACA_TRACE").is_some() {
@@ -105,33 +227,34 @@ impl HutacaApp {
             if i.consume_key(Modifiers::NONE, Key::F11) {
                 a.push(Action::StepInto);
             }
-            if i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::S)) {
+            if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::S)) {
                 a.push(Action::SaveActive);
             }
-            if i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::P)) {
+            if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::P)) {
                 a.push(Action::QuickOpen);
             }
-            if i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::W))
+            if app_keys
+                && i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::W))
                 && let Some(t) = self.active
             {
                 a.push(Action::CloseTab(t));
             }
-            if i.consume_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::F)) {
+            if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::F)) {
                 self.activity = Activity::Search;
                 self.sidebar_open = true;
                 self.focus_search = true;
             }
             // After Ctrl+Shift+F: a shortcut without Shift also matches with it.
-            if i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::F)) {
+            if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::F)) {
                 a.push(Action::Find);
             }
-            if i.consume_shortcut(&shortcut(Modifiers::SHIFT, Key::F3)) {
+            if !in_term && i.consume_shortcut(&shortcut(Modifiers::SHIFT, Key::F3)) {
                 a.push(Action::FindPrevious);
             }
-            if i.consume_key(Modifiers::NONE, Key::F3) {
+            if !in_term && i.consume_key(Modifiers::NONE, Key::F3) {
                 a.push(if self.find.open { Action::FindNext } else { Action::Find });
             }
-            if i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::O)) {
+            if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::O)) {
                 a.push(Action::OpenFolderDialog);
             }
             if i.consume_shortcut(&shortcut(Modifiers::CTRL, Key::Backtick)) {
@@ -141,7 +264,7 @@ impl HutacaApp {
                 self.list = None;
                 self.quick_open = None;
                 self.confirm_close = None;
-            } else if self.find.open && i.consume_key(Modifiers::NONE, Key::Escape) {
+            } else if self.find.open && !in_term && i.consume_key(Modifiers::NONE, Key::Escape) {
                 a.push(Action::CloseFind);
             }
         });
@@ -153,40 +276,45 @@ impl HutacaApp {
     fn titlebar(&mut self, ui: &mut Ui) {
         let mut a = Vec::new();
         Panel::top("titlebar")
-            .exact_size(54.0)
+            .exact_size(46.0)
             .frame(
                 Frame::new()
                     .fill(theme::BG_TITLE)
-                    .inner_margin(Margin::symmetric(14, 8))
+                    .inner_margin(Margin::symmetric(12, 0))
                     .stroke(Stroke::new(1.0, theme::BORDER)),
             )
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
                     // Logo
-                    let (rect, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
-                    ui.painter().rect_filled(rect, 8.0, theme::ACCENT);
+                    let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+                    ui.painter().rect_filled(rect, 6.0, theme::ACCENT);
                     ui.painter().text(
                         rect.center(),
                         Align2::CENTER_CENTER,
                         "Hc",
-                        egui::FontId::proportional(14.0),
+                        egui::FontId::new(11.5, theme::bold()),
                         Color32::WHITE,
                     );
-                    ui.add_space(4.0);
-                    ui.label(theme::strong("Hutaca", 17.0).color(theme::TEXT));
-                    ui.add_space(18.0);
+                    ui.label(theme::strong("Hutaca", 14.0).color(theme::TEXT));
+                    ui.add_space(10.0);
 
                     // Workspace menu
-                    let ws = format!("{}     ", self.workspace_name());
-                    let ws_menu = ui.menu_button(RichText::new(ws).color(theme::TEXT_WEAK).size(15.0), |ui| {
+                    let ws = dropdown(ui, Some(Icon::Files), &self.workspace_name(), None, theme::TEXT_WEAK, 0.0);
+                    let ws = ws.on_hover_text(self.l("Folder, language, settings", "Thư mục, ngôn ngữ, cài đặt"));
+                    egui::Popup::menu(&ws).width(300.0).show(|ui| {
                         if ui.button(self.l("Open folder…  (Ctrl+O)", "Mở thư mục…  (Ctrl+O)")).clicked() {
                             a.push(Action::OpenFolderDialog);
                             ui.close();
                         }
                         // Typed path: works where no folder dialog does (Linux without a desktop portal).
                         let hint = self.l("or type a folder path, Enter", "hoặc gõ đường dẫn thư mục, Enter");
-                        let r =
-                            ui.add(TextEdit::singleline(&mut self.folder_input).hint_text(hint).desired_width(280.0));
+                        let r = ui.add(
+                            TextEdit::singleline(&mut self.folder_input)
+                                .hint_text(hint)
+                                .desired_width(f32::INFINITY)
+                                .margin(Margin::symmetric(8, 5)),
+                        );
                         if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                             a.push(Action::OpenFolder(std::mem::take(&mut self.folder_input).into()));
                             ui.close();
@@ -201,6 +329,7 @@ impl HutacaApp {
                             ui.close();
                         }
                         ui.separator();
+                        ui.label(theme::caps(self.l("Language", "Ngôn ngữ")));
                         if ui.selectable_label(self.lang == Lang::Vi, "Tiếng Việt").clicked() {
                             a.push(Action::SetLang(Lang::Vi));
                             ui.close();
@@ -210,17 +339,9 @@ impl HutacaApp {
                             ui.close();
                         }
                     });
-                    let r = ws_menu.response.rect;
-                    icons::paint(
-                        ui.painter(),
-                        Icon::Chevron,
-                        egui::Rect::from_center_size(egui::pos2(r.right() - 14.0, r.center().y), vec2(14.0, 14.0)),
-                        theme::TEXT_WEAK,
-                    );
-                    ui.add_space(26.0);
+                    ui.add_space(6.0);
                     self.run_pill(ui, &mut a);
                     if self.debug.is_some() {
-                        ui.add_space(8.0);
                         self.debug_toolbar(ui, &mut a);
                     }
                 });
@@ -230,49 +351,60 @@ impl HutacaApp {
 
     fn run_pill(&self, ui: &mut Ui, a: &mut Vec<Action>) {
         Frame::new()
-            .fill(theme::BG_CARD)
-            .corner_radius(10)
+            .fill(theme::BG_PANEL)
+            .corner_radius(8)
             .stroke(Stroke::new(1.0, theme::BORDER))
-            .inner_margin(Margin { left: 12, right: 6, top: 3, bottom: 3 })
+            .inner_margin(Margin::symmetric(3, 3))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    icons::inline(ui, Icon::Caret, theme::TEXT_WEAK, 20.0);
-                    let label = match self.configs.get(self.selected_config) {
-                        Some(c) => format!("{} · {}          ", c.name, c.kind.label()),
-                        None => self.l("No configuration          ", "Chưa có cấu hình          ").to_string(),
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let (name, kind) = match self.configs.get(self.selected_config) {
+                        Some(c) => (c.name.clone(), Some(c.kind.label().to_string())),
+                        None => (self.l("No configuration", "Chưa có cấu hình").to_string(), None),
                     };
-                    let menu = ui.menu_button(RichText::new(label).size(15.0).color(theme::TEXT), |ui| {
+                    let running =
+                        self.configs.get(self.selected_config).is_some_and(|c| self.is_config_running(&c.name));
+                    let dot = if running { Some(Icon::Dot) } else { None };
+                    let menu = dropdown(ui, dot, &name, kind.as_deref(), theme::GREEN, 170.0)
+                        .on_hover_text(self.l("Choose what Run and Debug start", "Chọn cấu hình để Run/Debug"));
+                    egui::Popup::menu(&menu).width(menu.rect.width().max(220.0)).show(|ui| {
                         for (i, c) in self.configs.iter().enumerate() {
-                            let text = format!("{} · {}", c.name, c.kind.label());
-                            if ui.selectable_label(i == self.selected_config, text).clicked() {
+                            let mut job = egui::text::LayoutJob::default();
+                            job.append(
+                                &c.name,
+                                0.0,
+                                egui::TextFormat::simple(egui::FontId::proportional(theme::FS_UI), theme::TEXT),
+                            );
+                            job.append(
+                                c.kind.label(),
+                                8.0,
+                                egui::TextFormat::simple(
+                                    egui::FontId::proportional(theme::FS_SMALL),
+                                    theme::TEXT_FAINT,
+                                ),
+                            );
+                            if ui.selectable_label(i == self.selected_config, job).clicked() {
                                 a.push(Action::SelectConfig(i));
                                 ui.close();
                             }
                         }
                         if self.configs.is_empty() {
-                            ui.label(self.l("No projects found", "Không tìm thấy project"));
+                            ui.label(
+                                RichText::new(self.l("No projects found", "Không tìm thấy project"))
+                                    .color(theme::TEXT_WEAK),
+                            );
                         }
                     });
-                    let r = menu.response.rect;
-                    icons::paint(
-                        ui.painter(),
-                        Icon::Chevron,
-                        egui::Rect::from_center_size(egui::pos2(r.right() - 16.0, r.center().y), vec2(16.0, 16.0)),
-                        theme::TEXT_WEAK,
-                    );
-                    menu.response
-                        .on_hover_text(self.l("Choose what Run and Debug start", "Chọn cấu hình để Run/Debug"));
-                    ui.add_space(8.0);
+                    // A thin divider between the choice and the buttons.
+                    let (sep, _) = ui.allocate_exact_size(vec2(9.0, 20.0), Sense::hover());
+                    ui.painter().vline(sep.center().x, sep.y_range(), Stroke::new(1.0, theme::BORDER));
                     let has = !self.configs.is_empty();
-                    let running =
-                        self.configs.get(self.selected_config).is_some_and(|c| self.is_config_running(&c.name));
                     if icons::button_enabled(
                         ui,
                         has,
                         Icon::Run,
                         theme::GREEN,
-                        30.0,
+                        26.0,
                         self.l("Run (Ctrl+F5)", "Chạy (Ctrl+F5)"),
                     )
                     .clicked()
@@ -284,7 +416,7 @@ impl HutacaApp {
                         has,
                         Icon::Debug,
                         theme::ACCENT,
-                        30.0,
+                        26.0,
                         self.l("Debug (F5)", "Debug (F5)"),
                     )
                     .clicked()
@@ -297,7 +429,7 @@ impl HutacaApp {
                         any,
                         Icon::Stop,
                         theme::RED,
-                        30.0,
+                        26.0,
                         self.l("Stop all (Shift+F5)", "Dừng tất cả (Shift+F5)"),
                     )
                     .clicked()
@@ -312,10 +444,10 @@ impl HutacaApp {
         let Some(d) = &self.debug else { return };
         let paused = d.stopped.is_some();
         Frame::new()
-            .fill(theme::BG_CARD)
-            .corner_radius(10)
+            .fill(theme::BG_PANEL)
+            .corner_radius(8)
             .stroke(Stroke::new(1.0, theme::BORDER))
-            .inner_margin(Margin::symmetric(6, 3))
+            .inner_margin(Margin::symmetric(3, 3))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
@@ -329,14 +461,14 @@ impl HutacaApp {
                             ui,
                             Icon::Continue,
                             theme::BLUE,
-                            28.0,
+                            26.0,
                             self.l("Continue (F5)", "Tiếp tục (F5)"),
                         )
                         .clicked()
                         {
                             a.push(Action::Continue);
                         }
-                    } else if icons::button(ui, Icon::Stop, theme::BLUE, 28.0, self.l("Pause", "Tạm dừng")).clicked()
+                    } else if icons::button(ui, Icon::Stop, theme::BLUE, 26.0, self.l("Pause", "Tạm dừng")).clicked()
                     {
                         a.push(Action::Pause);
                     }
@@ -345,7 +477,7 @@ impl HutacaApp {
                         paused,
                         Icon::StepOver,
                         theme::BLUE,
-                        28.0,
+                        26.0,
                         self.l("Step over (F10)", "Bước qua (F10)"),
                     )
                     .clicked()
@@ -357,7 +489,7 @@ impl HutacaApp {
                         paused,
                         Icon::StepInto,
                         theme::BLUE,
-                        28.0,
+                        26.0,
                         self.l("Step into (F11)", "Bước vào (F11)"),
                     )
                     .clicked()
@@ -369,7 +501,7 @@ impl HutacaApp {
                         paused,
                         Icon::StepOut,
                         theme::BLUE,
-                        28.0,
+                        26.0,
                         self.l("Step out (Shift+F11)", "Bước ra (Shift+F11)"),
                     )
                     .clicked()
@@ -377,7 +509,7 @@ impl HutacaApp {
                         a.push(Action::StepOut);
                     }
                     if let Some(s) = &d.stopped {
-                        ui.label(RichText::new(&s.reason).color(theme::YELLOW).size(13.0));
+                        ui.label(RichText::new(&s.reason).color(theme::YELLOW).size(theme::FS_SMALL));
                     }
                 });
             });
@@ -387,11 +519,11 @@ impl HutacaApp {
 
     fn activity_bar(&mut self, ui: &mut Ui) {
         Panel::left("activity")
-            .exact_size(54.0)
+            .exact_size(48.0)
             .resizable(false)
-            .frame(Frame::new().fill(theme::BG_ACTIVITY).inner_margin(Margin::symmetric(9, 12)))
+            .frame(Frame::new().fill(theme::BG_ACTIVITY).inner_margin(Margin::symmetric(7, 8)))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 10.0;
+                ui.spacing_mut().item_spacing.y = 6.0;
                 let items = [
                     (Activity::Explorer, Icon::Files, self.l("Explorer", "Thư mục")),
                     (Activity::Search, Icon::Search, self.l("Search (Ctrl+Shift+F)", "Tìm kiếm (Ctrl+Shift+F)")),
@@ -402,10 +534,10 @@ impl HutacaApp {
                 for (act, icon, tip) in items {
                     let selected = self.activity == act && self.sidebar_open;
                     let color = if selected { theme::TEXT } else { theme::TEXT_WEAK };
-                    let r = icons::button(ui, icon, color, 36.0, tip);
+                    let r = icons::button(ui, icon, color, 34.0, tip);
                     if selected {
                         let bar = egui::Rect::from_min_size(
-                            egui::pos2(r.rect.left() - 9.0, r.rect.top() + 4.0),
+                            egui::pos2(r.rect.left() - 7.0, r.rect.top() + 4.0),
                             vec2(3.0, r.rect.height() - 8.0),
                         );
                         ui.painter().rect_filled(bar, 1.5, theme::ACCENT);
@@ -429,17 +561,59 @@ impl HutacaApp {
         let mut a = Vec::new();
         let width = ui.available_width();
         Panel::left("sidebar")
-            .default_size((width * 0.28).clamp(220.0, 320.0))
+            .default_size((width * 0.24).clamp(240.0, 320.0))
             .min_size(200.0)
             .max_size((width * 0.5).max(220.0))
             .resizable(true)
             .frame(
                 Frame::new()
                     .fill(theme::BG_PANEL)
-                    .inner_margin(Margin::symmetric(14, 12))
+                    .inner_margin(Margin { left: 10, right: 10, top: 0, bottom: 8 })
                     .stroke(Stroke::new(1.0, theme::BORDER)),
             )
             .show(ui, |ui| {
+                // The panel's title row, with its actions on the right.
+                let title = match self.activity {
+                    Activity::Run => self.l("Run and Debug", "Chạy và Debug"),
+                    Activity::Explorer => self.l("Explorer", "Thư mục"),
+                    Activity::Search => self.l("Search", "Tìm kiếm"),
+                    Activity::Git => "Git",
+                };
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), 38.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(title.to_uppercase())
+                                .size(theme::FS_CAPS)
+                                .color(theme::TEXT_WEAK)
+                                .family(theme::bold())
+                                .extra_letter_spacing(0.8),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            if self.activity == Activity::Run
+                                && icons::button(
+                                    ui,
+                                    Icon::Gear,
+                                    theme::TEXT_WEAK,
+                                    24.0,
+                                    self.l("Edit .hutaca/launch.toml", "Sửa .hutaca/launch.toml"),
+                                )
+                                .clicked()
+                            {
+                                a.push(Action::EditLaunchFile);
+                            }
+                            if matches!(self.activity, Activity::Run | Activity::Explorer | Activity::Git)
+                                && icons::button(ui, Icon::Refresh, theme::TEXT_WEAK, 24.0, self.l("Reload", "Tải lại"))
+                                    .clicked()
+                            {
+                                a.push(Action::Reload);
+                            }
+                        });
+                    },
+                );
                 ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.activity {
                     Activity::Run => self.run_view(ui, &mut a),
                     Activity::Explorer => self.explorer_view(ui, &mut a),
@@ -451,103 +625,25 @@ impl HutacaApp {
     }
 
     fn run_view(&self, ui: &mut Ui, a: &mut Vec<Action>) {
-        ui.label(
-            RichText::new(self.l("RUN & DEBUG", "RUN & DEBUG"))
-                .size(13.0)
-                .color(theme::TEXT_WEAK)
-                .extra_letter_spacing(1.0),
-        );
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            section(ui, self.l("Configurations", "Cấu hình"));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icons::button(
-                    ui,
-                    Icon::Gear,
-                    theme::TEXT_WEAK,
-                    24.0,
-                    self.l("Edit .hutaca/launch.toml", "Sửa .hutaca/launch.toml"),
-                )
-                .clicked()
-                {
-                    a.push(Action::EditLaunchFile);
-                }
-                if icons::button(ui, Icon::Refresh, theme::TEXT_WEAK, 24.0, self.l("Detect again", "Quét lại"))
-                    .clicked()
-                {
-                    a.push(Action::Reload);
-                }
-            });
-        });
+        ui.label(theme::caps(self.l("Configurations", "Cấu hình")));
+        ui.add_space(4.0);
         if let Some(e) = &self.config_error {
-            ui.label(RichText::new(e).color(theme::RED));
+            ui.label(RichText::new(e).color(theme::RED).size(theme::FS_SMALL));
         }
         if self.root.is_none() {
+            hint(ui, self.l("Open a folder to find its projects.", "Mở một thư mục để tìm các project."));
+            ui.add_space(4.0);
             if ui.button(self.l("Open folder…", "Mở thư mục…")).clicked() {
                 a.push(Action::OpenFolderDialog);
             }
         } else if self.configs.is_empty() {
-            ui.label(mono(
-                self.l("No .csproj or package.json found", "Không thấy .csproj hoặc package.json"),
-                theme::TEXT_WEAK,
-            ));
+            hint(ui, self.l("No .csproj or package.json found.", "Không thấy .csproj hoặc package.json."));
         }
+        ui.spacing_mut().item_spacing.y = 6.0;
         for (i, c) in self.configs.iter().enumerate() {
             self.config_card(ui, i, c, a);
-            ui.add_space(6.0);
         }
-
-        section(ui, self.l("Breakpoints", "Breakpoints"));
-        if self.breakpoints.is_empty() {
-            ui.label(mono(self.l("Click the editor's left margin to set", "Click lề trái editor để đặt"), theme::TEXT));
-        }
-        for (path, lines) in &self.breakpoints {
-            for &line in lines {
-                ui.horizontal(|ui| {
-                    let (r, _) = ui.allocate_exact_size(vec2(10.0, 16.0), Sense::hover());
-                    ui.painter().circle_filled(r.center(), 4.5, theme::RED);
-                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    if ui
-                        .add(Label::new(mono(format!("{name}:{}", line + 1), theme::TEXT)).sense(Sense::click()))
-                        .on_hover_text(rel(self, path))
-                        .clicked()
-                    {
-                        a.push(Action::OpenFile(path.clone(), Some((line, 0))));
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icons::button(ui, Icon::Close, theme::TEXT_WEAK, 18.0, "").clicked() {
-                            a.push(Action::RemoveBreakpoint(path.clone(), line));
-                        }
-                    });
-                });
-            }
-        }
-
-        section(ui, self.l("Debugger", "Debugger"));
-        let tool =
-            |ui: &mut Ui, text: &str, found: Option<&hutaca_dap::AdapterSpec>| {
-                ui.horizontal(|ui| {
-                    let color = if found.is_some() { theme::TEXT } else { theme::TEXT_WEAK };
-                    let r = ui.label(mono(text, color));
-                    match found {
-                        Some(s) => r.on_hover_text(s.program.display().to_string()),
-                        None => r.on_hover_text(self.l(
-                            "Not installed: run scripts/install-debuggers",
-                            "Chưa cài: chạy scripts/install-debuggers",
-                        )),
-                    };
-                    if found.is_none() {
-                        ui.label(RichText::new(self.l("missing", "chưa cài")).color(theme::YELLOW).size(11.0));
-                    }
-                });
-            };
-        tool(ui, ".NET → netcoredbg (DAP)", self.netcoredbg.as_ref());
-        tool(ui, "Angular/React → js-debug (DAP)", self.js_debug.as_ref());
-        for (family, label) in [(Family::CSharp, "C#"), (Family::Web, "TS/JS")] {
-            if let Some((text, ok)) = self.lsp_label(family) {
-                ui.label(mono(format!("{label} → {text}"), if ok { theme::TEXT } else { theme::TEXT_WEAK }));
-            }
-        }
+        ui.spacing_mut().item_spacing.y = 2.0;
 
         if let Some(d) = &self.debug
             && d.stopped.is_some()
@@ -558,19 +654,105 @@ impl HutacaApp {
                     .path
                     .as_ref()
                     .and_then(|p| p.file_name())
-                    .map(|n| format!("  {}:{}", n.to_string_lossy(), f.line + 1))
+                    .map(|n| format!("{}:{}", n.to_string_lossy(), f.line + 1))
                     .unwrap_or_default();
-                let text = RichText::new(format!("{}{file}", f.name)).monospace().color(if f.path.is_some() {
-                    theme::TEXT
-                } else {
-                    theme::TEXT_FAINT
+                let color = if f.path.is_some() { theme::TEXT } else { theme::TEXT_FAINT };
+                let r = row(ui, ("frame", i), i == d.selected_frame, |ui| {
+                    if i == d.selected_frame {
+                        icons::inline(ui, Icon::Caret, theme::YELLOW, 12.0);
+                    } else {
+                        ui.add_space(12.0);
+                    }
+                    ui.add(Label::new(mono(&f.name, color)).truncate().selectable(false));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add(
+                            Label::new(RichText::new(file).size(theme::FS_SMALL).color(theme::TEXT_FAINT))
+                                .selectable(false),
+                        );
+                    });
                 });
-                if ui.selectable_label(i == d.selected_frame, text).clicked() {
+                if r.clicked() {
                     a.push(Action::SelectFrame(i));
                 }
             }
             section(ui, self.l("Variables", "Biến"));
             vars_tree(ui, &d.scopes, &mut Vec::new(), a);
+        }
+
+        section(ui, self.l("Breakpoints", "Breakpoints"));
+        if self.breakpoints.is_empty() {
+            hint(ui, self.l("Click left of a line number, or press F9.", "Click bên trái số dòng, hoặc bấm F9."));
+        }
+        for (path, lines) in &self.breakpoints {
+            for &line in lines {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let mut remove = false;
+                let r = row(ui, ("bp", path, line), false, |ui| {
+                    dot(ui, theme::RED);
+                    ui.add(Label::new(RichText::new(&name).color(theme::TEXT)).selectable(false));
+                    ui.add(
+                        Label::new(
+                            RichText::new(format!("{}", line + 1)).color(theme::TEXT_FAINT).size(theme::FS_SMALL),
+                        )
+                        .selectable(false),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if icons::button(ui, Icon::Close, theme::TEXT_FAINT, 18.0, self.l("Remove", "Xoá")).clicked() {
+                            remove = true;
+                        }
+                    });
+                });
+                if remove {
+                    a.push(Action::RemoveBreakpoint(path.clone(), line));
+                } else if r.on_hover_text(rel(self, path)).clicked() {
+                    a.push(Action::OpenFile(path.clone(), Some((line, 0))));
+                }
+            }
+        }
+
+        section(ui, self.l("Tools", "Công cụ"));
+        let tool = |ui: &mut Ui, name: &str, what: &str, ok: bool, tip: String| {
+            row(ui, ("tool", name), false, |ui| {
+                dot(ui, if ok { theme::GREEN } else { theme::YELLOW });
+                ui.add(
+                    Label::new(RichText::new(name).color(if ok { theme::TEXT } else { theme::TEXT_WEAK }))
+                        .selectable(false),
+                );
+                ui.add(
+                    Label::new(RichText::new(what).color(theme::TEXT_FAINT).size(theme::FS_SMALL)).selectable(false),
+                );
+                if !ok {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(
+                            RichText::new(self.l("missing", "chưa cài")).color(theme::YELLOW).size(theme::FS_SMALL),
+                        );
+                    });
+                }
+            })
+            .on_hover_text(tip);
+        };
+        let missing = || {
+            self.l("Not installed: run scripts/install-debuggers", "Chưa cài: chạy scripts/install-debuggers")
+                .to_string()
+        };
+        tool(
+            ui,
+            "netcoredbg",
+            ".NET debug",
+            self.netcoredbg.is_some(),
+            self.netcoredbg.as_ref().map(|s| s.program.display().to_string()).unwrap_or_else(missing),
+        );
+        tool(
+            ui,
+            "js-debug",
+            "Angular/React debug",
+            self.js_debug.is_some(),
+            self.js_debug.as_ref().map(|s| s.program.display().to_string()).unwrap_or_else(missing),
+        );
+        for (family, label) in [(Family::CSharp, "C# LSP"), (Family::Web, "TS/JS LSP")] {
+            if let Some((text, ok)) = self.lsp_label(family) {
+                tool(ui, label, &text, ok, text.clone());
+            }
         }
     }
 
@@ -580,49 +762,64 @@ impl HutacaApp {
             || (c.kind == ConfigKind::Compound && c.members.iter().any(|m| self.is_config_running(m)));
         let resp = ui
             .scope_builder(UiBuilder::new().id_salt(("card", i)).sense(Sense::click()), |ui| {
-                let hovered = ui.ui_contains_pointer();
+                let hovered = ui.response().hovered();
+                let fill = match (selected, hovered) {
+                    (true, _) => Color32::from_rgba_unmultiplied(0xf0, 0x74, 0x2b, 0x14),
+                    (false, true) => theme::BG_CARD_HOVER,
+                    (false, false) => theme::BG_CARD,
+                };
                 Frame::new()
-                    .fill(if hovered { theme::BG_CARD_HOVER } else { theme::BG_CARD })
-                    .stroke(Stroke::new(
-                        if selected { 1.5 } else { 1.0 },
-                        if selected { theme::ACCENT } else { theme::BORDER },
-                    ))
-                    .corner_radius(CornerRadius::same(10))
-                    .inner_margin(Margin { left: 14, right: 8, top: 10, bottom: 10 })
+                    .fill(fill)
+                    .stroke(Stroke::new(1.0, if selected { theme::ACCENT } else { theme::BORDER }))
+                    .corner_radius(CornerRadius::same(8))
+                    .inner_margin(Margin { left: 12, right: 6, top: 8, bottom: 8 })
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            let text_width = (ui.available_width() - 76.0).max(60.0);
+                            let text_width = (ui.available_width() - 60.0).max(60.0);
                             ui.vertical(|ui| {
                                 ui.set_max_width(text_width);
+                                ui.spacing_mut().item_spacing.y = 2.0;
                                 ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 0.0;
-                                    ui.label(theme::strong(&c.name, 15.5).color(theme::TEXT));
-                                    ui.label(
-                                        RichText::new(format!(" · {}", c.kind.label()))
-                                            .size(13.0)
-                                            .color(theme::TEXT_WEAK),
-                                    );
+                                    ui.spacing_mut().item_spacing.x = 6.0;
                                     if running {
-                                        ui.add_space(6.0);
-                                        let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-                                        ui.painter().circle_filled(r.center(), 3.5, theme::GREEN);
+                                        dot(ui, theme::GREEN);
                                     }
+                                    ui.add(
+                                        Label::new(theme::strong(&c.name, 13.5).color(theme::TEXT))
+                                            .truncate()
+                                            .selectable(false),
+                                    );
+                                    ui.add(
+                                        Label::new(
+                                            RichText::new(c.kind.label())
+                                                .size(theme::FS_SMALL)
+                                                .color(theme::TEXT_FAINT),
+                                        )
+                                        .selectable(false),
+                                    );
                                 });
-                                ui.add(Label::new(mono(c.summary(), theme::TEXT_WEAK)).truncate());
+                                ui.add(
+                                    Label::new(
+                                        RichText::new(c.summary()).monospace().size(12.0).color(theme::TEXT_WEAK),
+                                    )
+                                    .truncate()
+                                    .selectable(false),
+                                );
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if icons::button(ui, Icon::Debug, theme::ACCENT, 30.0, self.l("Debug", "Debug"))
+                                ui.spacing_mut().item_spacing.x = 0.0;
+                                if icons::button(ui, Icon::Debug, theme::ACCENT, 28.0, self.l("Debug", "Debug"))
                                     .clicked()
                                 {
                                     a.push(Action::Debug(i));
                                 }
                                 if running {
-                                    if icons::button(ui, Icon::Stop, theme::RED, 30.0, self.l("Stop", "Dừng")).clicked()
+                                    if icons::button(ui, Icon::Stop, theme::RED, 28.0, self.l("Stop", "Dừng")).clicked()
                                     {
                                         a.push(Action::StopConfig(i));
                                     }
-                                } else if icons::button(ui, Icon::Run, theme::GREEN, 30.0, self.l("Run", "Chạy"))
+                                } else if icons::button(ui, Icon::Run, theme::GREEN, 28.0, self.l("Run", "Chạy"))
                                     .clicked()
                                 {
                                     a.push(Action::Run(i));
@@ -641,7 +838,8 @@ impl HutacaApp {
     }
 
     fn explorer_view(&mut self, ui: &mut Ui, a: &mut Vec<Action>) {
-        section(ui, &self.workspace_name());
+        ui.label(theme::caps(&self.workspace_name()));
+        ui.add_space(2.0);
         let Some(tree) = &self.tree else {
             if ui.button(self.l("Open folder…", "Mở thư mục…")).clicked() {
                 a.push(Action::OpenFolderDialog);
@@ -661,7 +859,6 @@ impl HutacaApp {
     }
 
     fn search_view(&mut self, ui: &mut Ui, a: &mut Vec<Action>) {
-        section(ui, self.l("Search", "Tìm kiếm"));
         let hint = self.l("Find in files", "Tìm trong các file");
         let case_tip = self.l("Match case", "Phân biệt hoa thường");
         // Right to left: the toggle first, then the field takes what is left,
@@ -701,7 +898,6 @@ impl HutacaApp {
     }
 
     fn git_view(&self, ui: &mut Ui, a: &mut Vec<Action>) {
-        section(ui, "Git");
         let Some(g) = &self.git else {
             ui.label(mono(self.l("Not a git repository", "Không phải git repository"), theme::TEXT_WEAK));
             return;
@@ -732,6 +928,95 @@ impl HutacaApp {
         }
     }
 
+    // ----- Status bar -------------------------------------------------------------
+
+    fn status_bar(&mut self, ui: &mut Ui) {
+        let mut a = Vec::new();
+        let debugging = self.debug.is_some();
+        let (bg, fg) = if debugging {
+            (theme::ACCENT, Color32::from_rgb(0x1a, 0x10, 0x08))
+        } else {
+            (theme::BG_TITLE, theme::TEXT_WEAK)
+        };
+        Panel::bottom("status")
+            .exact_size(24.0)
+            .resizable(false)
+            .frame(Frame::new().fill(bg).inner_margin(Margin::symmetric(8, 0)).stroke(Stroke::new(1.0, theme::BORDER)))
+            .show(ui, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let item = |ui: &mut Ui, text: String, tip: &str| -> egui::Response {
+                        let r = ui
+                            .add(
+                                egui::Button::new(RichText::new(text).size(theme::FS_SMALL).color(fg))
+                                    .frame_when_inactive(false)
+                                    .corner_radius(4)
+                                    .min_size(vec2(0.0, 20.0)),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if tip.is_empty() { r } else { r.on_hover_text(tip) }
+                    };
+                    if let Some(g) = &self.git {
+                        let mut text = format!("⎇ {}", g.branch);
+                        if !g.changes.is_empty() {
+                            text.push('*');
+                        }
+                        if g.ahead + g.behind > 0 {
+                            text.push_str(&format!("  ↑{} ↓{}", g.ahead, g.behind));
+                        }
+                        if item(ui, text, "Git").clicked() {
+                            self.activity = Activity::Git;
+                            self.sidebar_open = true;
+                        }
+                    }
+                    let problems = self.all_problems();
+                    let errors = problems.iter().filter(|p| matches!(p.severity, Severity::Error)).count();
+                    let warnings = problems.iter().filter(|p| matches!(p.severity, Severity::Warning)).count();
+                    if item(ui, format!("⊗ {errors}   ⚠ {warnings}"), self.l("Problems", "Lỗi")).clicked() {
+                        a.push(Action::ShowBottom(BottomTab::Problems));
+                    }
+                    if let Some(d) = &self.debug {
+                        let state = if d.starting {
+                            self.l("starting debugger…", "đang khởi động debugger…").to_string()
+                        } else if let Some(s) = &d.stopped {
+                            format!("{}: {}", self.l("Paused", "Tạm dừng"), s.reason)
+                        } else {
+                            self.l("Debugging", "Đang debug").to_string()
+                        };
+                        item(ui, format!("● {state}"), "");
+                    } else {
+                        let mut running: Vec<&str> = self.procs.values().map(|p| p.config.as_str()).collect();
+                        running.sort_unstable();
+                        running.dedup();
+                        if !running.is_empty()
+                            && item(ui, format!("▶ {}", running.join(", ")), self.l("Running", "Đang chạy")).clicked()
+                        {
+                            a.push(Action::ShowBottom(BottomTab::Output));
+                        }
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        let Some(d) = self.active_doc() else { return };
+                        let family = d.lang.family();
+                        let lang = d.lang.name();
+                        let (line, col) = (d.cursor.0 + 1, d.cursor.1 + 1);
+                        if let Some((text, ok)) = self.lsp_label(family) {
+                            let mark = if ok { "✓" } else { "○" };
+                            item(ui, format!("{mark} {text}"), self.l("Language server", "Language server"));
+                        }
+                        item(ui, lang.to_string(), "");
+                        item(ui, "UTF-8".into(), "");
+                        if item(ui, format!("{} {line}, {} {col}", self.l("Ln", "Dòng"), self.l("Col", "Cột")), "")
+                            .clicked()
+                        {
+                            a.push(Action::QuickOpen);
+                        }
+                    });
+                });
+            });
+        self.actions.extend(a);
+    }
+
     // ----- Bottom panel ---------------------------------------------------------
 
     fn bottom_panel(&mut self, ui: &mut Ui) {
@@ -740,53 +1025,28 @@ impl HutacaApp {
         let height = ui.available_height();
         Panel::bottom("bottom")
             .resizable(true)
-            .default_size((height * 0.28).clamp(110.0, 240.0))
-            .min_size(80.0)
-            .max_size((height * 0.7).max(120.0))
+            .default_size((height * 0.32).clamp(140.0, 300.0))
+            .min_size(90.0)
+            .max_size((height * 0.75).max(120.0))
             .frame(
                 Frame::new()
                     .fill(theme::BG_EDITOR)
-                    .inner_margin(Margin::symmetric(14, 8))
+                    .inner_margin(Margin { left: 12, right: 8, top: 0, bottom: 4 })
                     .stroke(Stroke::new(1.0, theme::BORDER)),
             )
             .show(ui, |ui| {
                 // Keep the panel's size; with little output it would shrink to fit.
                 ui.set_min_height(ui.available_height());
-                ui.horizontal(|ui| {
-                    for (tab, label) in [
-                        (BottomTab::Output, self.l("Output", "Output").to_string()),
-                        (BottomTab::Terminal, self.l("Terminal", "Terminal").to_string()),
-                        (
-                            BottomTab::Problems,
-                            if problems > 0 { format!("Problems ({problems})") } else { "Problems".into() },
-                        ),
-                    ] {
-                        let selected = self.bottom_tab == tab;
-                        let text = RichText::new(label).size(14.0).color(if selected {
-                            theme::TEXT
-                        } else {
-                            theme::TEXT_WEAK
-                        });
-                        let r = ui.add(egui::Button::selectable(selected, text).corner_radius(8));
-                        if r.clicked() {
-                            a.push(Action::ShowBottom(tab));
-                        }
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if self.bottom_tab != BottomTab::Problems
-                            && icons::button(ui, Icon::Clear, theme::TEXT_WEAK, 22.0, self.l("Clear", "Xoá")).clicked()
-                        {
-                            a.push(Action::ClearOutput);
-                        }
-                        if self.bottom_tab == BottomTab::Terminal
-                            && self.terminal.running.is_some()
-                            && icons::button(ui, Icon::Stop, theme::RED, 22.0, self.l("Stop command", "Dừng lệnh"))
-                                .clicked()
-                        {
-                            a.push(Action::StopTerminal);
-                        }
-                    });
-                });
+                let header_h = 34.0;
+                let (header, _) = ui.allocate_exact_size(vec2(ui.available_width(), header_h), Sense::hover());
+                let mut header_ui =
+                    ui.new_child(UiBuilder::new().max_rect(header).layout(Layout::left_to_right(Align::Center)));
+                self.bottom_header(&mut header_ui, problems, &mut a);
+                ui.painter().hline(
+                    (header.left() - 12.0)..=(header.right() + 8.0),
+                    header.bottom(),
+                    Stroke::new(1.0, theme::BORDER),
+                );
                 ui.add_space(4.0);
                 match self.bottom_tab {
                     BottomTab::Output => self.output_view(ui),
@@ -797,15 +1057,130 @@ impl HutacaApp {
         self.actions.extend(a);
     }
 
+    /// OUTPUT · TERMINAL · PROBLEMS on the left, the tab's tools on the right.
+    fn bottom_header(&mut self, ui: &mut Ui, problems: usize, a: &mut Vec<Action>) {
+        ui.spacing_mut().item_spacing.x = 18.0;
+        let tabs = [
+            (BottomTab::Output, self.l("Output", "Output")),
+            (BottomTab::Terminal, self.l("Terminal", "Terminal")),
+            (BottomTab::Problems, self.l("Problems", "Problems")),
+        ];
+        for (tab, label) in tabs {
+            let selected = self.bottom_tab == tab;
+            let color = if selected { theme::TEXT } else { theme::TEXT_FAINT };
+            let text = RichText::new(label.to_uppercase()).size(theme::FS_CAPS).color(color).extra_letter_spacing(0.7);
+            let r = ui
+                .horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let r = ui.add(Label::new(text).sense(Sense::click()).selectable(false));
+                    if tab == BottomTab::Problems && problems > 0 {
+                        badge(ui, &problems.to_string(), if self.has_errors() { theme::RED } else { theme::YELLOW });
+                    }
+                    r
+                })
+                .response
+                .interact(Sense::click());
+            if selected {
+                let y = ui.max_rect().bottom() - 1.0;
+                ui.painter().hline(r.rect.x_range(), y, Stroke::new(2.0, theme::ACCENT));
+            }
+            if r.clicked() {
+                a.push(Action::ShowBottom(tab));
+            }
+            r.on_hover_cursor(egui::CursorIcon::PointingHand);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            match self.bottom_tab {
+                BottomTab::Terminal => {
+                    if !self.terminals.is_empty()
+                        && icons::button(
+                            ui,
+                            Icon::Trash,
+                            theme::TEXT_WEAK,
+                            24.0,
+                            self.l("Kill terminal", "Đóng terminal"),
+                        )
+                        .clicked()
+                    {
+                        a.push(Action::CloseTerminal(self.active_terminal));
+                    }
+                    if icons::button(ui, Icon::Clear, theme::TEXT_WEAK, 24.0, self.l("Clear", "Xoá")).clicked() {
+                        a.push(Action::ClearOutput);
+                    }
+                    if icons::button(ui, Icon::Plus, theme::TEXT_WEAK, 24.0, self.l("New terminal", "Terminal mới"))
+                        .clicked()
+                    {
+                        a.push(Action::NewTerminal);
+                    }
+                    ui.add_space(6.0);
+                    // One chip per shell, newest on the right.
+                    for i in (0..self.terminals.len()).rev() {
+                        if let Some(act) = self.terminal_chip(ui, i) {
+                            a.push(act);
+                        }
+                    }
+                }
+                BottomTab::Output => {
+                    if icons::button(ui, Icon::Clear, theme::TEXT_WEAK, 24.0, self.l("Clear", "Xoá")).clicked() {
+                        a.push(Action::ClearOutput);
+                    }
+                }
+                BottomTab::Problems => {}
+            }
+        });
+    }
+
+    fn terminal_chip(&self, ui: &mut Ui, i: usize) -> Option<Action> {
+        let tab = &self.terminals[i];
+        let active = i == self.active_terminal;
+        let alive = tab.term.is_alive();
+        let font = egui::FontId::proportional(theme::FS_SMALL);
+        let galley =
+            ui.painter().layout_no_wrap(tab.name.clone(), font, if active { theme::TEXT } else { theme::TEXT_WEAK });
+        let size = vec2(galley.size().x + 52.0, 24.0);
+        let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+        let close_rect = Rect::from_center_size(egui::pos2(rect.right() - 13.0, rect.center().y), vec2(16.0, 16.0));
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        let over_close = r.hovered() && pointer.is_some_and(|p| close_rect.contains(p));
+        let painter = ui.painter();
+        if active {
+            painter.rect_filled(rect, 6.0, theme::BG_ACTIVE);
+        } else if r.hovered() {
+            painter.rect_filled(rect, 6.0, theme::BG_HOVER);
+        }
+        icons::paint(
+            painter,
+            Icon::Terminal,
+            Rect::from_center_size(egui::pos2(rect.left() + 13.0, rect.center().y), vec2(14.0, 14.0)),
+            if alive { if active { theme::ACCENT } else { theme::TEXT_WEAK } } else { theme::TEXT_FAINT },
+        );
+        painter.galley(egui::pos2(rect.left() + 25.0, rect.center().y - galley.size().y / 2.0), galley, theme::TEXT);
+        if r.hovered() || active {
+            if over_close {
+                painter.rect_filled(close_rect, 4.0, theme::BG_CARD_HOVER);
+            }
+            icons::paint(painter, Icon::Close, close_rect, theme::TEXT_WEAK);
+        }
+        if r.clicked() {
+            return Some(if over_close { Action::CloseTerminal(i) } else { Action::ActivateTerminal(i) });
+        }
+        if r.middle_clicked() {
+            return Some(Action::CloseTerminal(i));
+        }
+        None
+    }
+
     fn output_view(&self, ui: &mut Ui) {
         if self.output.is_empty() {
-            ui.label(mono(
-                self.l(
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(self.l(
                     "Press ▶ Run or Debug (F5) to run the selected configuration.",
                     "Bấm ▶ Run hoặc Debug (F5) để chạy cấu hình đang chọn.",
-                ),
-                theme::TEXT_WEAK,
-            ));
+                ))
+                .color(theme::TEXT_FAINT),
+            );
             return;
         }
         // One label per row, exactly one text line high, so show_rows places them right.
@@ -831,83 +1206,56 @@ impl HutacaApp {
     }
 
     fn terminal_view(&mut self, ui: &mut Ui, a: &mut Vec<Action>) {
-        let row_h = ui.text_style_height(&egui::TextStyle::Monospace);
-        let input_h = 30.0;
-        let lines_h = (ui.available_height() - input_h).max(row_h);
-        ScrollArea::both()
-            .id_salt("terminal")
-            .max_height(lines_h)
-            .auto_shrink([false, true])
-            .stick_to_bottom(true)
-            .show_rows(ui, row_h, self.terminal.lines.len(), |ui, range| {
-                for line in self.terminal.lines.range(range) {
-                    ui.add(
-                        Label::new(mono(
-                            &line.text,
-                            if line.err { Color32::from_rgb(0xf0, 0x8a, 0x84) } else { theme::TEXT },
-                        ))
-                        .extend(),
-                    );
+        let focus = std::mem::take(&mut self.focus_terminal);
+        let i = self.active_terminal;
+        let Some(tab) = self.terminals.get_mut(i) else {
+            self.terminal_focused = false;
+            ui.add_space(10.0);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new(self.l("No terminal open.", "Chưa mở terminal nào.")).color(theme::TEXT_WEAK));
+                ui.add_space(6.0);
+                if ui.button(self.l("New terminal", "Terminal mới")).clicked() {
+                    a.push(Action::NewTerminal);
                 }
             });
-        let hint = self.l("command, e.g. dotnet test", "lệnh, ví dụ dotnet test");
-        ui.horizontal(|ui| {
-            ui.label(mono("›", theme::ACCENT));
-            let id = Id::unique("terminal-input");
-            let r = ui.add(
-                TextEdit::singleline(&mut self.terminal.input)
-                    .id(id)
-                    .font(egui::TextStyle::Monospace)
-                    .hint_text(hint)
-                    .desired_width(f32::INFINITY),
-            );
-            if std::mem::take(&mut self.focus_terminal) {
-                r.request_focus();
-            }
-            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                a.push(Action::RunTerminal(std::mem::take(&mut self.terminal.input)));
-                r.request_focus();
-            }
-            if r.has_focus()
-                && ui.input(|i| i.key_pressed(Key::ArrowUp))
-                && let Some(last) = self.terminal.history.last()
-            {
-                self.terminal.input = last.clone();
-            }
-        });
+            return;
+        };
+        let out = termview::show(ui, tab, focus);
+        self.terminal_focused = out.focused;
+        if out.restart {
+            a.push(Action::RestartTerminal(i));
+        }
     }
 
     fn problems_view(&self, ui: &mut Ui, a: &mut Vec<Action>) {
         let problems = self.all_problems();
         if problems.is_empty() {
-            ui.label(mono(self.l("No problems.", "Không có lỗi."), theme::TEXT_WEAK));
+            ui.add_space(4.0);
+            ui.label(RichText::new(self.l("No problems.", "Không có lỗi.")).color(theme::TEXT_FAINT));
             return;
         }
         ScrollArea::vertical().id_salt("problems").auto_shrink([false, false]).show(ui, |ui| {
-            for p in problems {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (n, p) in problems.into_iter().enumerate() {
                 let color = match p.severity {
                     Severity::Error => theme::RED,
                     Severity::Warning => theme::YELLOW,
                     Severity::Info => theme::BLUE,
                 };
-                let r = ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(vec2(12.0, 16.0), Sense::hover());
-                    ui.painter().circle_filled(rect.center(), 4.0, color);
-                    ui.label(RichText::new(&p.message).color(theme::TEXT));
-                    ui.label(
-                        RichText::new(format!("{} {}:{}:{}", p.code, rel(self, &p.path), p.line + 1, p.column + 1))
-                            .color(theme::TEXT_WEAK)
-                            .size(12.0),
+                let r = row(ui, ("problem", n), false, |ui| {
+                    dot(ui, color);
+                    ui.add(Label::new(RichText::new(&p.message).color(theme::TEXT)).truncate().selectable(false));
+                    let file = p.path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default();
+                    ui.add(
+                        Label::new(
+                            RichText::new(format!("{file}:{}:{}  {}", p.line + 1, p.column + 1, p.code))
+                                .color(theme::TEXT_FAINT)
+                                .size(theme::FS_SMALL),
+                        )
+                        .selectable(false),
                     );
                 });
-                if ui
-                    .interact(
-                        r.response.rect,
-                        Id::unique(("problem", &p.path, p.line, p.column, &p.code)),
-                        Sense::click(),
-                    )
-                    .clicked()
-                {
+                if r.on_hover_text(rel(self, &p.path)).clicked() {
                     a.push(Action::OpenFile(p.path.clone(), Some((p.line, p.column))));
                 }
             }
@@ -927,9 +1275,19 @@ impl HutacaApp {
                 }
                 self.tabs(ui, &mut a);
                 if let (Some(i), Some(root)) = (self.active, self.root.clone()) {
-                    let crumbs = breadcrumb(&root, &self.docs[i].path).join("  ›  ");
-                    Frame::new().inner_margin(Margin { left: 28, right: 12, top: 6, bottom: 8 }).show(ui, |ui| {
-                        ui.label(RichText::new(crumbs).color(theme::TEXT_WEAK).size(13.5));
+                    let crumbs = breadcrumb(&root, &self.docs[i].path);
+                    Frame::new().inner_margin(Margin { left: 16, right: 12, top: 5, bottom: 5 }).show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let last = crumbs.len().saturating_sub(1);
+                            for (n, c) in crumbs.iter().enumerate() {
+                                if n > 0 {
+                                    icons::inline(ui, Icon::ChevronRight, theme::TEXT_FAINT, 12.0);
+                                }
+                                let color = if n == last { theme::TEXT_WEAK } else { theme::TEXT_FAINT };
+                                ui.label(RichText::new(c).color(color).size(theme::FS_SMALL));
+                            }
+                        });
                     });
                 }
                 let Some(i) = self.active else { return };
@@ -1029,73 +1387,92 @@ impl HutacaApp {
     }
 
     fn tabs(&self, ui: &mut Ui, a: &mut Vec<Action>) {
-        Frame::new().fill(theme::BG_PANEL).show(ui, |ui| {
-            ScrollArea::horizontal().id_salt("tabs").show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    for (i, d) in self.docs.iter().enumerate() {
-                        let active = self.active == Some(i);
-                        let resp = ui
-                            .scope_builder(UiBuilder::new().id_salt(("tab", i)).sense(Sense::click()), |ui| {
-                                Frame::new()
-                                    .fill(if active { theme::BG_EDITOR } else { theme::BG_PANEL })
-                                    .inner_margin(Margin { left: 16, right: 10, top: 10, bottom: 10 })
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 8.0;
-                                            let badge_color = match d.lang.family() {
-                                                Family::CSharp => theme::PURPLE,
-                                                Family::Web => theme::BLUE,
-                                                Family::Other => theme::TEXT_WEAK,
-                                            };
-                                            ui.label(theme::strong(d.lang.badge(), 12.0).color(badge_color));
-                                            ui.label(RichText::new(d.file_name()).size(14.5).color(if active {
-                                                theme::TEXT
-                                            } else {
-                                                theme::TEXT_WEAK
-                                            }));
-                                            let icon = if d.is_dirty() { Icon::Dot } else { Icon::Close };
-                                            if icons::button(ui, icon, theme::TEXT_WEAK, 18.0, "").clicked() {
-                                                a.push(Action::CloseTab(i));
-                                            }
-                                        });
-                                    })
-                                    .response
-                            })
-                            .inner;
-                        if active {
-                            let r = resp.rect;
-                            ui.painter().rect_filled(
-                                egui::Rect::from_min_size(r.left_top(), vec2(r.width(), 2.0)),
-                                0.0,
-                                theme::ACCENT,
+        let strip = Frame::new().fill(theme::BG_PANEL).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ScrollArea::horizontal()
+                .id_salt("tabs")
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        for (i, d) in self.docs.iter().enumerate() {
+                            let active = self.active == Some(i);
+                            let font = egui::FontId::proportional(theme::FS_UI);
+                            let name = ui.painter().layout_no_wrap(
+                                d.file_name(),
+                                font,
+                                if active { theme::TEXT } else { theme::TEXT_WEAK },
                             );
+                            let badge_color = match d.lang.family() {
+                                Family::CSharp => theme::PURPLE,
+                                Family::Web => theme::BLUE,
+                                Family::Other => theme::TEXT_FAINT,
+                            };
+                            let badge = ui.painter().layout_no_wrap(
+                                d.lang.badge().to_string(),
+                                egui::FontId::new(10.5, theme::bold()),
+                                badge_color,
+                            );
+                            let w = 12.0 + badge.size().x + 6.0 + name.size().x + 30.0;
+                            let (rect, r) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
+                            let painter = ui.painter();
+                            if active {
+                                painter.rect_filled(rect, 0.0, theme::BG_EDITOR);
+                                painter.hline(rect.x_range(), rect.top() + 1.0, Stroke::new(2.0, theme::ACCENT));
+                            } else if r.hovered() {
+                                painter.rect_filled(rect, 0.0, theme::BG_HOVER);
+                            }
+                            painter.vline(rect.right() - 0.5, rect.y_range(), Stroke::new(1.0, theme::BORDER));
+                            let mut x = rect.left() + 12.0;
+                            let bw = badge.size().x;
+                            painter.galley(egui::pos2(x, rect.center().y - badge.size().y / 2.0), badge, badge_color);
+                            x += bw + 6.0;
+                            painter.galley(egui::pos2(x, rect.center().y - name.size().y / 2.0), name, theme::TEXT);
+                            let close = Rect::from_center_size(
+                                egui::pos2(rect.right() - 15.0, rect.center().y),
+                                vec2(18.0, 18.0),
+                            );
+                            let over_close = r.hover_pos().is_some_and(|p| close.contains(p));
+                            if over_close {
+                                painter.rect_filled(close, 4.0, theme::BG_CARD_HOVER);
+                            }
+                            if d.is_dirty() && !over_close {
+                                icons::paint(painter, Icon::Dot, close, theme::TEXT_WEAK);
+                            } else if active || r.hovered() {
+                                icons::paint(painter, Icon::Close, close, theme::TEXT_WEAK);
+                            }
+                            if r.clicked() {
+                                a.push(if over_close { Action::CloseTab(i) } else { Action::ActivateTab(i) });
+                            }
+                            if r.middle_clicked() {
+                                a.push(Action::CloseTab(i));
+                            }
+                            r.on_hover_text(rel(self, &d.path));
                         }
-                        let tab_resp = ui.interact(resp.rect, Id::unique(("tab-click", i)), Sense::click());
-                        if tab_resp.clicked() {
-                            a.push(Action::ActivateTab(i));
-                        }
-                        if tab_resp.middle_clicked() {
-                            a.push(Action::CloseTab(i));
-                        }
-                        tab_resp.on_hover_text(rel(self, &d.path));
-                    }
+                    });
                 });
-            });
         });
+        let r = strip.response.rect;
+        ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, theme::BORDER));
     }
 
     fn welcome(&self, ui: &mut Ui, a: &mut Vec<Action>) {
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.22);
-            ui.label(theme::strong("Hutaca IDE", 30.0).color(theme::TEXT));
+            ui.label(theme::strong("Hutaca IDE", 26.0).color(theme::TEXT));
             ui.label(
                 RichText::new(self.l("Light, fast: open, run, debug.", "Nhẹ, nhanh: mở, chạy, debug."))
                     .color(theme::TEXT_WEAK),
             );
             ui.add_space(20.0);
             if self.root.is_none()
-                && ui.button(RichText::new(self.l("Open folder…", "Mở thư mục…")).size(15.0)).clicked()
+                && ui
+                    .add(
+                        egui::Button::new(RichText::new(self.l("Open folder…", "Mở thư mục…")).color(Color32::WHITE))
+                            .fill(theme::ACCENT)
+                            .min_size(vec2(140.0, 32.0)),
+                    )
+                    .clicked()
             {
                 a.push(Action::OpenFolderDialog);
             }
@@ -1113,10 +1490,15 @@ impl HutacaApp {
             // A grid isn't centred by vertical_centered; give it a centred column of its own.
             let w = 360.0_f32.min(ui.available_width());
             ui.allocate_ui_with_layout(vec2(w, 0.0), Layout::top_down(Align::Min), |ui| {
-                egui::Grid::new("keys").num_columns(2).spacing(vec2(24.0, 6.0)).show(ui, |ui| {
+                egui::Grid::new("keys").num_columns(2).spacing(vec2(20.0, 8.0)).show(ui, |ui| {
                     for (k, t) in keys {
-                        ui.label(mono(k, theme::ACCENT));
                         ui.label(RichText::new(t).color(theme::TEXT_WEAK));
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            for part in k.split('+') {
+                                kbd(ui, part);
+                            }
+                        });
                         ui.end_row();
                     }
                 });
@@ -1151,9 +1533,9 @@ impl HutacaApp {
             for name in &dirty {
                 ui.label(mono(name, theme::TEXT_WEAK));
             }
-            ui.add_space(10.0);
+            ui.add_space(14.0);
             ui.horizontal(|ui| {
-                if ui.button(save).clicked() {
+                if ui.add(primary_button(save)).clicked() {
                     choice = Some(0);
                 }
                 if ui.button(discard).clicked() {
@@ -1229,13 +1611,13 @@ impl HutacaApp {
             }
         });
         let root = self.root.clone();
-        egui::Window::new(theme::strong(title, 15.0))
+        egui::Window::new(theme::strong(title, 14.0))
             .id(Id::unique("symbol-list"))
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
             .default_width(560.0)
-            .anchor(Align2::RIGHT_TOP, vec2(-28.0, 120.0))
+            .anchor(Align2::RIGHT_TOP, vec2(-20.0, 96.0))
             .show(ctx, |ui| {
                 if list.loading {
                     ui.horizontal(|ui| {
@@ -1260,7 +1642,11 @@ impl HutacaApp {
                         Lang::En => "text search (no language server)",
                     },
                 };
-                ui.label(RichText::new(format!("{} · {via}", list.items.len())).color(theme::TEXT_WEAK).size(12.0));
+                ui.label(
+                    RichText::new(format!("{} · {via}", list.items.len()))
+                        .color(theme::TEXT_FAINT)
+                        .size(theme::FS_SMALL),
+                );
                 if list.items.is_empty() {
                     ui.label(mono(
                         match (self.lang, list.kind) {
@@ -1278,31 +1664,59 @@ impl HutacaApp {
                         let selected = i == list.selected;
                         let resp = ui
                             .scope_builder(UiBuilder::new().id_salt(("site", i)).sense(Sense::click()), |ui| {
-                                Frame::new()
-                                    .fill(if selected { theme::BG_CARD_HOVER } else { Color32::TRANSPARENT })
+                                let frame = Frame::new()
+                                    .fill(if selected { theme::BG_ACTIVE } else { Color32::TRANSPARENT })
                                     .corner_radius(6)
-                                    .inner_margin(Margin::symmetric(8, 5))
+                                    .inner_margin(Margin { left: 10, right: 8, top: 5, bottom: 5 })
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
+                                        ui.spacing_mut().item_spacing.y = 2.0;
                                         ui.horizontal(|ui| {
                                             let caller = if site.caller.is_empty() {
                                                 "—".to_string()
                                             } else {
                                                 site.caller.clone()
                                             };
-                                            ui.label(theme::strong(caller, 14.0).color(theme::BLUE));
+                                            ui.add(
+                                                Label::new(theme::strong(caller, 13.0).color(theme::BLUE))
+                                                    .selectable(false),
+                                            );
                                             let file = root
                                                 .as_deref()
                                                 .map(|r| hutaca_core::workspace::display_path(r, &site.path))
                                                 .unwrap_or_else(|| site.path.display().to_string());
-                                            ui.label(
-                                                RichText::new(format!("{file}:{}", site.line + 1))
-                                                    .color(theme::TEXT_WEAK)
-                                                    .size(12.0),
+                                            ui.add(
+                                                Label::new(
+                                                    RichText::new(format!("{file}:{}", site.line + 1))
+                                                        .color(theme::TEXT_FAINT)
+                                                        .size(theme::FS_SMALL),
+                                                )
+                                                .truncate()
+                                                .selectable(false),
                                             );
                                         });
-                                        ui.add(Label::new(mono(&site.text, theme::TEXT)).truncate());
+                                        ui.add(
+                                            Label::new(
+                                                RichText::new(site.text.trim())
+                                                    .monospace()
+                                                    .size(12.5)
+                                                    .color(theme::TEXT_WEAK),
+                                            )
+                                            .truncate()
+                                            .selectable(false),
+                                        );
                                     });
+                                if selected {
+                                    let r = frame.response.rect;
+                                    ui.painter().rect_filled(
+                                        Rect::from_min_size(
+                                            r.left_top() + vec2(0.0, 6.0),
+                                            vec2(2.0, r.height() - 12.0),
+                                        ),
+                                        1.0,
+                                        theme::ACCENT,
+                                    );
+                                }
                             })
                             .response;
                         if resp.clicked() {
@@ -1354,7 +1768,8 @@ impl HutacaApp {
                 TextEdit::singleline(&mut q.query)
                     .hint_text(hint)
                     .desired_width(f32::INFINITY)
-                    .font(egui::TextStyle::Body),
+                    .margin(Margin::symmetric(10, 7))
+                    .font(egui::FontId::proportional(14.0)),
             );
             r.request_focus();
             if r.changed() {
@@ -1362,12 +1777,28 @@ impl HutacaApp {
             }
             ui.add_space(4.0);
             ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
                 for (i, m) in matches.iter().enumerate() {
                     let (dir, name) = m.rsplit_once('/').map_or(("", m.as_str()), |(d, n)| (d, n));
-                    let text = egui::text::LayoutJob::default();
-                    let _ = text;
-                    let resp =
-                        ui.selectable_label(i == q.selected, RichText::new(format!("{name}    {dir}")).monospace());
+                    let lang = hutaca_core::Language::from_path(Path::new(name));
+                    let badge_color = match lang.family() {
+                        Family::CSharp => theme::PURPLE,
+                        Family::Web => theme::BLUE,
+                        Family::Other => theme::TEXT_FAINT,
+                    };
+                    let resp = row(ui, ("qo", i), i == q.selected, |ui| {
+                        ui.add_sized(
+                            vec2(20.0, 18.0),
+                            Label::new(RichText::new(lang.badge()).family(theme::bold()).size(10.5).color(badge_color))
+                                .selectable(false),
+                        );
+                        ui.add(Label::new(RichText::new(name).color(theme::TEXT)).selectable(false));
+                        ui.add(
+                            Label::new(RichText::new(dir).color(theme::TEXT_FAINT).size(theme::FS_SMALL))
+                                .truncate()
+                                .selectable(false),
+                        );
+                    });
                     if resp.clicked() {
                         pick = Some(m.clone());
                     }
@@ -1399,9 +1830,9 @@ impl HutacaApp {
         };
         let modal = egui::Modal::new(Id::unique("confirm-close")).show(ctx, |ui| {
             ui.label(theme::strong(title, 15.0));
-            ui.add_space(10.0);
+            ui.add_space(14.0);
             ui.horizontal(|ui| {
-                if ui.button(save).clicked() {
+                if ui.add(primary_button(save)).clicked() {
                     choice = Some(0);
                 }
                 if ui.button(discard).clicked() {
@@ -1440,17 +1871,25 @@ impl HutacaApp {
             self.status = None;
             return;
         }
-        egui::Area::new(Id::unique("toast")).anchor(Align2::RIGHT_BOTTOM, vec2(-24.0, -24.0)).interactable(false).show(
+        egui::Area::new(Id::unique("toast")).anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -36.0)).interactable(false).show(
             ctx,
             |ui| {
-                Frame::new()
+                let frame = Frame::new()
                     .fill(theme::BG_CARD)
-                    .stroke(Stroke::new(1.0, theme::BORDER))
+                    .stroke(Stroke::new(1.0, theme::BORDER_STRONG))
                     .corner_radius(8)
-                    .inner_margin(Margin::symmetric(14, 10))
+                    .shadow(ui.visuals().popup_shadow)
+                    .inner_margin(Margin { left: 16, right: 14, top: 10, bottom: 10 })
                     .show(ui, |ui| {
+                        ui.set_max_width(420.0);
                         ui.label(RichText::new(text.as_str()).color(theme::TEXT));
                     });
+                let r = frame.response.rect;
+                ui.painter().rect_filled(
+                    Rect::from_min_size(r.left_top() + vec2(5.0, 9.0), vec2(3.0, r.height() - 18.0)),
+                    1.5,
+                    theme::ACCENT,
+                );
             },
         );
         ctx.request_repaint_after(left);

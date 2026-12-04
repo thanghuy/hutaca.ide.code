@@ -16,6 +16,7 @@ hutaca-core.workspace = true
 hutaca-lsp.workspace = true
 hutaca-dap.workspace = true
 hutaca-runner.workspace = true
+hutaca-term.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 crossbeam-channel.workspace = true

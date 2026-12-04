@@ -27,6 +27,9 @@ pub enum Icon {
     ChevronRight,
     Caret,
     Dot,
+    Plus,
+    Terminal,
+    Trash,
 }
 
 pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
@@ -119,8 +122,15 @@ pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
             ));
             painter.circle_filled(pos2(c.x, c.y + s * 0.3), s * 0.06, color);
         }
-        Icon::Close | Icon::Clear => {
-            let d = s * if icon == Icon::Close { 0.18 } else { 0.22 };
+        Icon::Clear => {
+            // A circle with a slash: "clear".
+            let r = s * 0.25;
+            painter.circle_stroke(c, r, stroke);
+            let d = r * std::f32::consts::FRAC_1_SQRT_2;
+            painter.line_segment([pos2(c.x - d, c.y + d), pos2(c.x + d, c.y - d)], stroke);
+        }
+        Icon::Close => {
+            let d = s * 0.18;
             painter.line_segment([c - Vec2::splat(d), c + Vec2::splat(d)], stroke);
             painter.line_segment([pos2(c.x - d, c.y + d), pos2(c.x + d, c.y - d)], stroke);
         }
@@ -191,6 +201,41 @@ pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
         Icon::Dot => {
             painter.circle_filled(c, s * 0.2, color);
         }
+        Icon::Plus => {
+            let d = s * 0.24;
+            painter.line_segment([pos2(c.x - d, c.y), pos2(c.x + d, c.y)], stroke);
+            painter.line_segment([pos2(c.x, c.y - d), pos2(c.x, c.y + d)], stroke);
+        }
+        Icon::Terminal => {
+            let r = Rect::from_center_size(c, vec2(s * 0.72, s * 0.58));
+            painter.rect_stroke(r, s * 0.08, stroke, egui::StrokeKind::Middle);
+            painter.add(Shape::line(
+                vec![
+                    pos2(r.left() + s * 0.12, r.top() + s * 0.14),
+                    pos2(r.left() + s * 0.24, r.center().y),
+                    pos2(r.left() + s * 0.12, r.bottom() - s * 0.14),
+                ],
+                stroke,
+            ));
+            painter.line_segment(
+                [pos2(r.left() + s * 0.32, r.bottom() - s * 0.14), pos2(r.left() + s * 0.5, r.bottom() - s * 0.14)],
+                stroke,
+            );
+        }
+        Icon::Trash => {
+            let top = c.y - s * 0.2;
+            painter.line_segment([pos2(c.x - s * 0.26, top), pos2(c.x + s * 0.26, top)], stroke);
+            painter.line_segment([pos2(c.x - s * 0.08, top - s * 0.08), pos2(c.x + s * 0.08, top - s * 0.08)], stroke);
+            painter.add(Shape::closed_line(
+                vec![
+                    pos2(c.x - s * 0.19, top),
+                    pos2(c.x - s * 0.15, c.y + s * 0.28),
+                    pos2(c.x + s * 0.15, c.y + s * 0.28),
+                    pos2(c.x + s * 0.19, top),
+                ],
+                stroke,
+            ));
+        }
     }
 }
 
@@ -199,7 +244,11 @@ pub fn button(ui: &mut Ui, icon: Icon, color: Color32, size: f32, tooltip: &str)
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     if ui.is_rect_visible(rect) {
         if response.hovered() {
-            ui.painter().rect_filled(rect, 6.0, theme::BG_CARD_HOVER);
+            ui.painter().rect_filled(
+                rect,
+                5.0,
+                if response.is_pointer_button_down_on() { theme::BG_ACTIVE } else { theme::BG_HOVER },
+            );
         }
         let color = if ui.is_enabled() { color } else { theme::TEXT_FAINT };
         paint(ui.painter(), icon, rect.shrink(size * 0.12), color);

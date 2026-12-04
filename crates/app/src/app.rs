@@ -59,7 +59,6 @@ pub enum BottomTab {
 pub enum ProcKind {
     Run,
     Build,
-    Terminal,
 }
 
 pub struct Proc {
@@ -125,12 +124,14 @@ pub struct FindState {
 
 pub const FIND_LIMIT: usize = 10_000;
 
-pub struct TerminalState {
-    pub input: String,
-    pub lines: VecDeque<OutLine>,
-    pub cwd: PathBuf,
-    pub running: Option<ProcessId>,
-    pub history: Vec<String>,
+/// One terminal in the Terminal panel: a shell in a pseudo-terminal.
+pub struct TermTab {
+    pub term: hutaca_term::Terminal,
+    pub name: String,
+    /// A selection on the visible screen: (row, col) where the drag began and ended.
+    pub selection: Option<((u16, u16), (u16, u16))>,
+    /// Scroll wheel movement not yet a whole line.
+    pub scroll_rem: f32,
 }
 
 pub struct VarNode {
@@ -212,8 +213,10 @@ pub enum Action {
     ExpandVariable(Vec<usize>),
     Search,
     ClearOutput,
-    RunTerminal(String),
-    StopTerminal,
+    NewTerminal,
+    CloseTerminal(usize),
+    RestartTerminal(usize),
+    ActivateTerminal(usize),
     SaveActive,
     QuickOpen,
     ShowBottom(BottomTab),
@@ -269,7 +272,12 @@ pub struct HutacaApp {
     pub folder_input: String,
     pub search: SearchState,
     pub find: FindState,
-    pub terminal: TerminalState,
+    pub terminals: Vec<TermTab>,
+    pub active_terminal: usize,
+    /// The terminal had the keyboard last frame: app shortcuts with Ctrl+letter
+    /// then go to the shell (Ctrl+P, Ctrl+W, Ctrl+F mean something there).
+    pub terminal_focused: bool,
+    terminal_count: usize,
     pub git: Option<GitStatus>,
     pub status: Option<(String, Instant)>,
     pub actions: Vec<Action>,
@@ -347,13 +355,10 @@ impl HutacaApp {
             folder_input: String::new(),
             search: SearchState::default(),
             find: FindState::default(),
-            terminal: TerminalState {
-                input: String::new(),
-                lines: VecDeque::new(),
-                cwd: std::env::current_dir().unwrap_or_default(),
-                running: None,
-                history: Vec::new(),
-            },
+            terminals: Vec::new(),
+            active_terminal: 0,
+            terminal_focused: false,
+            terminal_count: 0,
             git: None,
             status: None,
             actions: Vec::new(),
@@ -447,7 +452,6 @@ impl HutacaApp {
             }
             self.lsp_problems.clear();
             self.build_problems.clear();
-            self.terminal.cwd = root.clone();
             self.selected_config = 0;
         }
         self.root = Some(root.clone());
@@ -716,8 +720,7 @@ impl HutacaApp {
     // ----- Running -----------------------------------------------------------
 
     pub fn is_config_running(&self, name: &str) -> bool {
-        self.procs.values().any(|p| p.config == name && p.kind != ProcKind::Terminal)
-            || self.debug.as_ref().is_some_and(|d| d.name == name)
+        self.procs.values().any(|p| p.config == name) || self.debug.as_ref().is_some_and(|d| d.name == name)
     }
 
     fn spawn_process(
@@ -733,9 +736,7 @@ impl HutacaApp {
         let spec = RunSpec { id, name: name.to_string(), command: command.to_string(), cwd: cwd.clone(), env };
         match hutaca_runner::spawn(&spec, self.run_tx.clone(), self.waker.clone()) {
             Ok(handle) => {
-                if kind != ProcKind::Terminal {
-                    self.info(name, format!("$ {command}"));
-                }
+                self.info(name, format!("$ {command}"));
                 let (config, command) = (name.to_string(), command.to_string());
                 self.procs.insert(id, Proc { handle, config, kind, cwd, command, stopped: false });
                 Some(id)
@@ -791,11 +792,7 @@ impl HutacaApp {
         let names: Vec<String> =
             if config.kind == ConfigKind::Compound { config.members.clone() } else { vec![config.name.clone()] };
         let build = format!("{} (build)", config.name);
-        for p in self
-            .procs
-            .values_mut()
-            .filter(|p| (names.contains(&p.config) || p.config == build) && p.kind != ProcKind::Terminal)
-        {
+        for p in self.procs.values_mut().filter(|p| names.contains(&p.config) || p.config == build) {
             p.stopped = true;
             p.handle.stop(Duration::from_secs(3));
         }
@@ -816,33 +813,57 @@ impl HutacaApp {
         self.stop_debug();
     }
 
-    pub fn run_terminal(&mut self, command: String) {
-        let command = command.trim().to_string();
-        if command.is_empty() {
-            return;
-        }
-        self.terminal.history.push(command.clone());
-        let prompt =
-            OutLine { source: "".into(), text: format!("{} $ {command}", self.terminal.cwd.display()), err: false };
-        self.terminal.lines.push_back(prompt);
-        if let Some(dir) = command.strip_prefix("cd ").map(str::trim) {
-            let target = if Path::new(dir).is_absolute() { PathBuf::from(dir) } else { self.terminal.cwd.join(dir) };
-            match target.canonicalize() {
-                Ok(p) if p.is_dir() => self.terminal.cwd = p,
-                _ => self.terminal.lines.push_back(OutLine {
-                    source: "".into(),
-                    text: format!("cd: {dir}: no such folder"),
-                    err: true,
-                }),
+    // ----- Terminals -----------------------------------------------------------
+
+    /// Opens a new terminal in the workspace folder and shows it.
+    pub fn new_terminal(&mut self) {
+        let cwd = self.root.clone().or_else(hutaca_core::util::home_dir).unwrap_or_else(std::env::temp_dir);
+        let mut spec = hutaca_term::ShellSpec::default_shell(cwd.clone());
+        // node_modules/.bin, the .NET tools folder and Homebrew, as for Run.
+        spec.env.push(("PATH".into(), hutaca_runner::path_for(&cwd).to_string_lossy().into_owned()));
+        match hutaca_term::Terminal::spawn(&spec, 24, 80, self.waker.clone()) {
+            Ok(term) => {
+                self.terminal_count += 1;
+                let base = spec.name();
+                let name = if self.terminal_count == 1 { base } else { format!("{base} {}", self.terminal_count) };
+                self.terminals.push(TermTab { term, name, selection: None, scroll_rem: 0.0 });
+                self.active_terminal = self.terminals.len() - 1;
+                self.bottom_tab = BottomTab::Terminal;
+                self.focus_terminal = true;
             }
+            Err(e) => {
+                let msg = self.l("Can't start {shell}: {e}", "Không mở được {shell}: {e}");
+                self.toast(msg.replace("{shell}", &spec.program).replace("{e}", &e.to_string()));
+            }
+        }
+    }
+
+    pub fn close_terminal(&mut self, i: usize) {
+        if i < self.terminals.len() {
+            // Dropping it ends the shell and what runs in it.
+            self.terminals.remove(i);
+            self.active_terminal = self.active_terminal.min(self.terminals.len().saturating_sub(1));
+            if self.terminals.is_empty() {
+                self.terminal_count = 0;
+            }
+        }
+    }
+
+    /// Replaces an exited terminal with a new shell in the same place.
+    pub fn restart_terminal(&mut self, i: usize) {
+        if i >= self.terminals.len() {
             return;
         }
-        if command == "clear" || command == "cls" {
-            self.terminal.lines.clear();
-            return;
+        let name = self.terminals[i].name.clone();
+        let count = self.terminal_count;
+        self.new_terminal();
+        if self.terminals.len() > i + 1 {
+            let mut fresh = self.terminals.pop().expect("just pushed");
+            fresh.name = name;
+            self.terminals[i] = fresh;
+            self.terminal_count = count;
+            self.active_terminal = i;
         }
-        let cwd = self.terminal.cwd.clone();
-        self.terminal.running = self.spawn_process("terminal", &command, cwd, BTreeMap::new(), ProcKind::Terminal);
     }
 
     // ----- Debugging ---------------------------------------------------------
@@ -1172,10 +1193,6 @@ impl HutacaApp {
                     let Some(p) = self.procs.get(&id) else { continue };
                     let cwd = p.cwd.clone();
                     let err = stream == Stream::Stderr;
-                    if p.kind == ProcKind::Terminal {
-                        push_capped(&mut self.terminal.lines, OutLine { source: "".into(), text, err });
-                        continue;
-                    }
                     if let Some(problem) = problems::parse_line(&text, &cwd) {
                         let list = self.build_problems.entry(p.config.clone()).or_default();
                         list.push(problem);
@@ -1187,15 +1204,7 @@ impl HutacaApp {
                 RunEvent::Exited { id, code } => {
                     let Some(p) = self.procs.remove(&id) else { continue };
                     let code_text = code.map_or("—".to_string(), |c| c.to_string());
-                    if p.kind == ProcKind::Terminal {
-                        self.terminal.running = None;
-                        if code.is_some_and(|c| c != 0) {
-                            push_capped(
-                                &mut self.terminal.lines,
-                                OutLine { source: "".into(), text: format!("exit {code_text}"), err: true },
-                            );
-                        }
-                    } else {
+                    {
                         let (text, err) = if p.stopped {
                             (self.l("stopped", "đã dừng").to_string(), false)
                         } else if let Some(program) = missing_program(&p.command, &p.cwd, code) {
@@ -1490,22 +1499,30 @@ impl HutacaApp {
             Action::Search => self.run_search(),
             Action::ClearOutput => {
                 if self.bottom_tab == BottomTab::Terminal {
-                    self.terminal.lines.clear();
+                    if let Some(t) = self.terminals.get(self.active_terminal) {
+                        t.term.clear();
+                    }
                 } else {
                     self.output.clear();
                 }
             }
-            Action::RunTerminal(cmd) => self.run_terminal(cmd),
-            Action::StopTerminal => {
-                if let Some(p) = self.terminal.running.and_then(|id| self.procs.get(&id)) {
-                    p.handle.stop(Duration::from_millis(500));
-                }
+            Action::NewTerminal => self.new_terminal(),
+            Action::CloseTerminal(i) => self.close_terminal(i),
+            Action::RestartTerminal(i) => self.restart_terminal(i),
+            Action::ActivateTerminal(i) => {
+                self.active_terminal = i.min(self.terminals.len().saturating_sub(1));
+                self.focus_terminal = true;
             }
             Action::SaveActive => self.save_active(),
             Action::QuickOpen => self.quick_open = Some(QuickOpen { query: String::new(), selected: 0 }),
             Action::ShowBottom(tab) => {
                 self.bottom_tab = tab;
-                self.focus_terminal = tab == BottomTab::Terminal;
+                if tab == BottomTab::Terminal {
+                    if self.terminals.is_empty() {
+                        self.new_terminal();
+                    }
+                    self.focus_terminal = true;
+                }
             }
         }
     }
@@ -1539,6 +1556,10 @@ impl HutacaApp {
     }
 
     /// Problems for the Problems tab: build output, then language servers.
+    pub fn has_errors(&self) -> bool {
+        self.all_problems().iter().any(|p| matches!(p.severity, hutaca_core::Severity::Error))
+    }
+
     pub fn all_problems(&self) -> Vec<&Problem> {
         let mut v: Vec<&Problem> =
             self.build_problems.values().flatten().chain(self.lsp_problems.values().flatten()).collect();
@@ -1578,6 +1599,7 @@ impl HutacaApp {
 
     pub fn shutdown(&mut self) {
         self.stop_all();
+        self.terminals.clear();
         for slot in self.lsp.values() {
             if let LspSlot::Ready(c) = slot {
                 c.shutdown();
@@ -1598,13 +1620,6 @@ impl DebugState {
             scopes: Vec::new(),
         }
     }
-}
-
-fn push_capped(lines: &mut VecDeque<OutLine>, line: OutLine) {
-    if lines.len() >= MAX_OUTPUT_LINES {
-        lines.pop_front();
-    }
-    lines.push_back(line);
 }
 
 /// `src/a.cs:18` → (`src/a.cs`, Some(18)).
@@ -1791,14 +1806,25 @@ mod tests {
     }
 
     #[test]
-    fn terminal_runs_commands_and_cd() {
+    fn terminal_runs_a_real_shell_in_the_workspace() {
         let mut app = app();
-        app.apply(Action::RunTerminal("cd backend".into()));
-        assert!(app.terminal.cwd.ends_with("backend"));
-        app.apply(Action::RunTerminal("echo xin-chao".into()));
-        wait(&mut app, |a| {
-            a.terminal.running.is_none() && a.terminal.lines.iter().any(|l| l.text.trim() == "xin-chao")
-        });
+        app.apply(Action::ShowBottom(BottomTab::Terminal));
+        assert_eq!(app.terminals.len(), 1, "opening the panel starts a shell");
+        let t = &app.terminals[0].term;
+        let cmd = if cfg!(windows) { "Write-Output \"hutaca-$(40+2)\"\r" } else { "echo hutaca-$((40+2)); pwd\r" };
+        t.write(cmd.as_bytes()).unwrap();
+        let start = Instant::now();
+        while !t.screen(|s| s.contents()).contains("hutaca-42") {
+            assert!(start.elapsed() < Duration::from_secs(15), "{}", t.screen(|s| s.contents()));
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        if cfg!(unix) {
+            assert!(t.screen(|s| s.contents()).contains("onetech"), "starts in the workspace folder");
+        }
+        app.apply(Action::NewTerminal);
+        assert_eq!((app.terminals.len(), app.active_terminal), (2, 1));
+        app.apply(Action::CloseTerminal(0));
+        assert_eq!((app.terminals.len(), app.active_terminal), (1, 0));
     }
 
     #[test]
