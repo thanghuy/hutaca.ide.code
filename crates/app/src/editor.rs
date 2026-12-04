@@ -5,12 +5,13 @@
 use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use egui::text::{CCursor, CCursorRange, LayoutJob, LayoutSection, TextFormat};
 use egui::{
     Align, Id, Margin, Rect, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextBuffer, TextEdit, Ui, pos2, vec2,
 };
+use hutaca_core::edit::{self, Command, Selection};
 use hutaca_core::highlight::tokenize;
 use hutaca_core::{Language, Problem, Severity, TokenKind};
 
@@ -29,13 +30,51 @@ pub struct Document {
     pub last_edit: Option<Instant>,
     /// (line, column in chars) of the cursor.
     pub cursor: (usize, usize),
+    /// The selection in chars (anchor, cursor), as egui last reported it.
+    selection: Selection,
     /// A jump waiting for the next frame: (line, column).
     pub goto: Option<(usize, usize)>,
     /// With `goto`: select up to this char index, and leave the focus where it is (the find bar).
     pub goto_select: Option<usize>,
+    /// One level of indentation in this file (`"\t"` or spaces), for Tab and Enter.
+    pub indent: String,
+    /// The file on disk changed (or went away) while this tab had unsaved edits.
+    pub conflict: Option<Conflict>,
+    /// The file as last read or written, to notice changes made outside (an AI agent, git).
+    disk: Option<DiskStamp>,
     /// The text as of the last edit seen, so an edit can tell which lines moved.
     shadow: String,
     cache: Cache,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Conflict {
+    /// Changed on disk; the tab has edits of its own.
+    Changed,
+    /// Deleted on disk; saving writes it again.
+    Deleted,
+}
+
+/// What [`Document::check_disk`] found.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DiskChange {
+    /// The file now holds this text.
+    Changed(String),
+    Deleted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DiskStamp {
+    modified: Option<SystemTime>,
+    len: u64,
+    hash: u64,
+}
+
+impl DiskStamp {
+    fn of(path: &Path, text: &str) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some(Self { modified: meta.modified().ok(), len: meta.len(), hash: hash_text(text) })
+    }
 }
 
 #[derive(Default)]
@@ -50,7 +89,11 @@ struct Cache {
 impl Document {
     pub fn new(path: PathBuf, text: String) -> Self {
         let lang = Language::from_path(&path);
+        let disk = DiskStamp::of(&path, &text);
         Self {
+            indent: edit::detect_indent(&text),
+            conflict: None,
+            disk,
             path,
             shadow: text.clone(),
             text,
@@ -60,6 +103,7 @@ impl Document {
             lsp_revision: 0,
             last_edit: None,
             cursor: (0, 0),
+            selection: Selection::default(),
             goto: None,
             goto_select: None,
             cache: Cache::default(),
@@ -95,7 +139,71 @@ impl Document {
             let _ = std::fs::remove_file(&tmp);
         })?;
         self.saved_revision = self.revision;
+        self.disk = DiskStamp::of(&self.path, &self.text);
+        self.conflict = None;
         Ok(())
+    }
+
+    /// The file was renamed or moved: the same text under a new name (maybe a new language).
+    pub fn set_path(&mut self, path: PathBuf) {
+        self.lang = Language::from_path(&path);
+        self.path = path;
+        self.cache = Cache::default();
+    }
+
+    /// Replaces the whole text as one edit (replace all, reload); returns the old text.
+    pub fn set_text(&mut self, text: String) -> String {
+        self.shadow = text.clone();
+        self.revision += 1;
+        self.last_edit = Some(Instant::now());
+        std::mem::replace(&mut self.text, text)
+    }
+
+    /// Takes the file's text from disk, dropping any edits; returns the old text.
+    pub fn reload(&mut self, text: String) -> String {
+        let old = self.set_text(text);
+        self.saved_revision = self.revision;
+        self.disk = DiskStamp::of(&self.path, &self.text);
+        self.indent = edit::detect_indent(&self.text);
+        self.conflict = None;
+        old
+    }
+
+    /// Looks at the file on disk: a cheap `stat`, then the content only when
+    /// the size or time moved. Reports each change once.
+    pub fn check_disk(&mut self) -> Option<DiskChange> {
+        let Ok(meta) = std::fs::metadata(&self.path) else {
+            if self.conflict == Some(Conflict::Deleted) {
+                return None;
+            }
+            self.disk = None;
+            return Some(DiskChange::Deleted);
+        };
+        let (modified, len) = (meta.modified().ok(), meta.len());
+        if let Some(d) = &self.disk
+            && d.modified == modified
+            && d.len == len
+        {
+            return None;
+        }
+        let bytes = std::fs::read(&self.path).ok()?;
+        let text = String::from_utf8(bytes).ok()?;
+        let hash = hash_text(&text);
+        let was = self.disk.replace(DiskStamp { modified, len, hash });
+        if was.is_some_and(|d| d.hash == hash) {
+            return None; // touched, not changed
+        }
+        if was.is_none() && self.conflict != Some(Conflict::Deleted) {
+            return None; // never stamped (a new, unsaved file)
+        }
+        // The disk now holds exactly the tab's text (back after a delete, or
+        // the same edit made outside): nothing to reload, nothing unsaved.
+        if hash == hash_text(&self.text) {
+            self.conflict = None;
+            self.saved_revision = self.revision;
+            return None;
+        }
+        Some(DiskChange::Changed(text))
     }
 
     pub fn file_name(&self) -> String {
@@ -214,6 +322,40 @@ pub struct EditorOutput {
     pub action: Option<EditorAction>,
 }
 
+/// The editor's own keys, in the order they were pressed, taken out of the
+/// input so the TextEdit doesn't also handle them.
+fn take_commands(i: &mut egui::InputState) -> Vec<Command> {
+    let mut out = Vec::new();
+    i.events.retain(|e| match e {
+        egui::Event::Key { key, pressed: true, modifiers, .. } => match command_for(*key, *modifiers) {
+            Some(c) => {
+                out.push(c);
+                false
+            }
+            None => true,
+        },
+        _ => true,
+    });
+    out
+}
+
+fn command_for(key: egui::Key, modifiers: egui::Modifiers) -> Option<Command> {
+    use egui::{Key, Modifiers as M};
+    // A pattern without Shift or Alt matches with them too: those go first.
+    let keys = [
+        (M::ALT | M::SHIFT, Key::ArrowUp, Command::DuplicateUp),
+        (M::ALT | M::SHIFT, Key::ArrowDown, Command::DuplicateDown),
+        (M::ALT, Key::ArrowUp, Command::MoveUp),
+        (M::ALT, Key::ArrowDown, Command::MoveDown),
+        (M::COMMAND | M::SHIFT, Key::K, Command::DeleteLines),
+        (M::COMMAND, Key::Slash, Command::ToggleComment),
+        (M::SHIFT, Key::Tab, Command::Outdent),
+        (M::NONE, Key::Tab, Command::Indent),
+        (M::NONE, Key::Enter, Command::Newline),
+    ];
+    keys.into_iter().find(|(m, k, _)| *k == key && modifiers.matches_logically(*m)).map(|(_, _, c)| c)
+}
+
 pub fn editor_id(path: &Path) -> Id {
     Id::unique(("hutaca-editor", path))
 }
@@ -241,6 +383,29 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
         };
         st.cursor.set_char_range(Some(range));
         st.store(ui.ctx(), id);
+    }
+
+    // Line commands (Tab over a selection, Enter keeping the indentation,
+    // Ctrl+/, Alt+↑/↓…): taken from the input before the TextEdit sees it.
+    let mut commanded = false;
+    let commands = if ui.memory(|m| m.has_focus(id)) { ui.input_mut(take_commands) } else { Vec::new() };
+    if !commands.is_empty() {
+        let mut st = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+        let mut selection =
+            st.cursor.char_range().map_or(doc.selection, |r| Selection::new(r.secondary.index.0, r.primary.index.0));
+        for command in commands {
+            let options = edit::Options { indent: &doc.indent, comment: doc.lang.comment() };
+            if let Some(e) = edit::apply(command, &doc.text, selection, options) {
+                doc.text = e.text;
+                selection = e.selection;
+                commanded = true;
+            }
+        }
+        if commanded {
+            let (a, c) = (CCursor::new(selection.anchor), CCursor::new(selection.cursor));
+            st.cursor.set_char_range(Some(CCursorRange::two(a, c)));
+            st.store(ui.ctx(), id);
+        }
     }
 
     let cursor_line = doc.cursor.0;
@@ -284,7 +449,7 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
     let origin = edit.galley_pos;
     let painter = ui.painter_at(scroll.inner_rect);
 
-    if response.changed() {
+    if response.changed() || commanded {
         doc.revision += 1;
         doc.last_edit = Some(Instant::now());
         out.changed = true;
@@ -292,6 +457,7 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
     }
     if let Some(range) = edit.cursor_range {
         doc.cursor = doc.position_of(range.primary.index.0);
+        doc.selection = Selection::new(range.secondary.index.0, range.primary.index.0);
     }
 
     let row_y = |line: usize| origin.y + galley.rows.get(line).map_or(line as f32 * row_h, |r| r.pos.y);
@@ -449,6 +615,56 @@ mod tests {
         d.cursor = (1, 4);
         assert_eq!(&d.text[d.cursor_offset()..], "x\n\nlast");
         assert_eq!(d.line_text(3), "last");
+    }
+
+    /// One frame of the editor in a window-less egui, with these key presses.
+    fn frame(ctx: &egui::Context, doc: &mut Document, keys: &[(egui::Key, egui::Modifiers)]) -> EditorOutput {
+        let events = keys
+            .iter()
+            .map(|&(key, modifiers)| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            })
+            .collect();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let state =
+            EditorState { breakpoints: None, debug_line: None, problems: &[], matches: &[], current_match: None };
+        let mut out = EditorOutput::default();
+        ctx.run_ui(input, |ui| out = show(ui, doc, &state, ("", ""))).textures_delta.clear();
+        out
+    }
+
+    #[test]
+    fn editor_keys_run_line_commands() {
+        use egui::{Key, Modifiers as M};
+        let ctx = egui::Context::default();
+        let mut d = Document::new("a.ts".into(), "if (x) {\n    a();\n}\n".into());
+        d.goto = Some((0, 8)); // focus the editor, caret after `{`
+        frame(&ctx, &mut d, &[]);
+        let out = frame(&ctx, &mut d, &[(Key::Enter, M::NONE)]);
+        assert_eq!(d.text, "if (x) {\n    \n    a();\n}\n", "Enter indents after a brace");
+        assert!(out.changed && out.previous_text.is_some());
+        assert_eq!(d.revision, 1);
+        frame(&ctx, &mut d, &[(Key::ArrowDown, M::ALT)]);
+        assert_eq!(d.text, "if (x) {\n    a();\n    \n}\n", "Alt+Down moves the line");
+        frame(&ctx, &mut d, &[(Key::Tab, M::SHIFT)]);
+        assert_eq!(d.text, "if (x) {\n    a();\n\n}\n", "Shift+Tab outdents, not Tab");
+        frame(&ctx, &mut d, &[(Key::ArrowUp, M::ALT | M::SHIFT)]);
+        assert_eq!(d.text, "if (x) {\n    a();\n\n\n}\n", "Alt+Shift+Up duplicates, not moves");
+        frame(&ctx, &mut d, &[(Key::ArrowUp, M::ALT), (Key::ArrowUp, M::ALT)]);
+        assert_eq!(d.text, "\nif (x) {\n    a();\n\n}\n", "every key of a frame, in order");
+        d.goto = Some((2, 0));
+        frame(&ctx, &mut d, &[]);
+        frame(&ctx, &mut d, &[(Key::Slash, M::COMMAND)]);
+        assert_eq!(d.text, "\nif (x) {\n    // a();\n\n}\n");
+        assert_eq!(d.revision, 6, "one revision per frame that edited");
     }
 
     #[test]

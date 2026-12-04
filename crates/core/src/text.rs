@@ -168,6 +168,31 @@ pub fn find_all(text: &str, query: &str, case_sensitive: bool, limit: usize) -> 
     out
 }
 
+/// `text` with each char range of `ranges` (sorted, not overlapping) replaced by `with`.
+pub fn replace_ranges(text: &str, ranges: &[std::ops::Range<usize>], with: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut ranges = ranges.iter().peekable();
+    let mut skip_until = None;
+    for (i, c) in text.chars().enumerate() {
+        if skip_until.is_some_and(|end| i < end) {
+            continue;
+        }
+        skip_until = None;
+        if let Some(r) = ranges.next_if(|r| r.start == i) {
+            out.push_str(with);
+            if r.end > i {
+                skip_until = Some(r.end);
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    if ranges.peek().is_some_and(|r| r.start >= text.chars().count()) {
+        out.push_str(with);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,5 +253,16 @@ mod tests {
         assert_eq!(find_all(text, "order", false, 2).len(), 2);
         assert!(find_all(text, "", false, 100).is_empty());
         assert_eq!(find_all("aaaa", "aa", true, 100), vec![0..2, 2..4], "no overlaps");
+    }
+
+    #[test]
+    fn replaces_ranges() {
+        let text = "Đặt order, order đặt";
+        let ranges = find_all(text, "order", false, 100);
+        assert_eq!(replace_ranges(text, &ranges, "đơn"), "Đặt đơn, đơn đặt");
+        assert_eq!(replace_ranges(text, &ranges[1..], ""), "Đặt order,  đặt");
+        let end = std::slice::from_ref(&(2..2));
+        assert_eq!(replace_ranges("ab", end, "!"), "ab!", "at the end");
+        assert_eq!(replace_ranges("ab", &[], "!"), "ab");
     }
 }

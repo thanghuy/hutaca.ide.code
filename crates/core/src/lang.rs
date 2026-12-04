@@ -61,6 +61,22 @@ impl Language {
         }
     }
 
+    /// How a line is commented out: the opening token, and the closing one for
+    /// languages with only block comments (HTML `<!-- -->`, CSS `/* */`).
+    pub fn comment(self) -> Option<(&'static str, Option<&'static str>)> {
+        match self {
+            Self::CSharp | Self::TypeScript | Self::Tsx | Self::JavaScript | Self::Jsx | Self::Scss => {
+                Some(("//", None))
+            }
+            Self::Razor => Some(("@*", Some("*@"))),
+            Self::Html | Self::Xml | Self::Markdown => Some(("<!--", Some("-->"))),
+            Self::Css => Some(("/*", Some("*/"))),
+            Self::Yaml | Self::Toml => Some(("#", None)),
+            Self::Sql => Some(("--", None)),
+            Self::Json | Self::Plain => None,
+        }
+    }
+
     /// The LSP `languageId`.
     pub fn lsp_id(self) -> &'static str {
         match self {

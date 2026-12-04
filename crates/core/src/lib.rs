@@ -5,6 +5,7 @@
 
 pub mod callers;
 pub mod config;
+pub mod edit;
 pub mod git;
 pub mod highlight;
 pub mod lang;

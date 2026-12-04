@@ -30,6 +30,8 @@ pub enum Icon {
     Plus,
     Terminal,
     Trash,
+    NewFile,
+    NewFolder,
 }
 
 pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
@@ -221,6 +223,42 @@ pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
                 [pos2(r.left() + s * 0.32, r.bottom() - s * 0.14), pos2(r.left() + s * 0.5, r.bottom() - s * 0.14)],
                 stroke,
             );
+        }
+        Icon::NewFile | Icon::NewFolder => {
+            // A page (or a folder) with a small plus at its bottom right.
+            let r = Rect::from_center_size(pos2(c.x - s * 0.06, c.y), vec2(s * 0.5, s * 0.62));
+            if icon == Icon::NewFile {
+                let fold = s * 0.16;
+                painter.add(Shape::line(
+                    vec![
+                        pos2(r.center().x + s * 0.02, r.bottom()),
+                        r.left_bottom(),
+                        r.left_top(),
+                        pos2(r.right() - fold, r.top()),
+                        pos2(r.right(), r.top() + fold),
+                        pos2(r.right(), r.center().y - s * 0.02),
+                    ],
+                    stroke,
+                ));
+            } else {
+                let r = Rect::from_center_size(pos2(c.x - s * 0.05, c.y + s * 0.02), vec2(s * 0.62, s * 0.46));
+                painter.add(Shape::line(
+                    vec![
+                        pos2(r.center().x + s * 0.02, r.bottom()),
+                        r.left_bottom(),
+                        pos2(r.left(), r.top() - s * 0.08),
+                        pos2(r.left() + s * 0.2, r.top() - s * 0.08),
+                        pos2(r.left() + s * 0.26, r.top()),
+                        r.right_top(),
+                        pos2(r.right(), r.center().y - s * 0.02),
+                    ],
+                    stroke,
+                ));
+            }
+            let p = pos2(c.x + s * 0.22, c.y + s * 0.22);
+            let d = s * 0.14;
+            painter.line_segment([pos2(p.x - d, p.y), pos2(p.x + d, p.y)], stroke);
+            painter.line_segment([pos2(p.x, p.y - d), pos2(p.x, p.y + d)], stroke);
         }
         Icon::Trash => {
             let top = c.y - s * 0.2;
