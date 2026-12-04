@@ -15,6 +15,10 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Dòng lệnh: `hutaca [THƯ MỤC] [FILE[:DÒNG]]…`, `--version`, `--help`
 - [x] CI: fmt, clippy, test, build release trên Ubuntu, macOS, Windows — xanh cả ba
 - [~] Release theo tag `v*` (Linux, macOS x64/arm64, Windows) — workflow có sẵn, chưa tag lần nào
+- [~] Bảo mật bản phát hành ([SECURITY.md](SECURITY.md)): exe có thông tin phiên bản + manifest `asInvoker`; dừng tiến trình bằng Job Object thay `taskkill`; `SHA256SUMS.txt`, chứng thực nguồn gốc build, SBOM; script cài debugger kiểm tra SHA-256 và cài offline được
+- [~] CI bảo mật: `cargo audit`, CodeQL, gitleaks, zizmor, dependency review, quét Defender exe + bộ cài; Dependabot
+- [ ] Ký số Authenticode (SignPath, bước có sẵn trong `release.yml`, bật bằng biến `SIGNPATH_ORGANIZATION_ID`)
+- [ ] Workspace Trust: chưa chạy `tsc`/language server/debugger trong `node_modules` của thư mục lạ cho tới khi người dùng tin cậy
 
 ## 2. Giao diện (theo ảnh thiết kế)
 

@@ -20,6 +20,15 @@ AppVerName=Hutaca IDE {#AppVersion}
 AppPublisher=Hutaca
 AppPublisherURL=https://github.com/thanghuy/hutaca.ide.code
 AppSupportURL=https://github.com/thanghuy/hutaca.ide.code/issues
+AppCopyright=Copyright (c) 2026 Hutaca. MIT License.
+; Version information of the setup .exe itself (antivirus heuristics and IT
+; departments look at it).
+VersionInfoCompany=Hutaca
+VersionInfoCopyright=Copyright (c) 2026 Hutaca. MIT License.
+VersionInfoDescription=Hutaca IDE Setup
+VersionInfoProductName=Hutaca IDE
+VersionInfoProductVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}
 DefaultDirName={autopf}\Hutaca IDE
 DefaultGroupName=Hutaca IDE
 DisableProgramGroupPage=yes

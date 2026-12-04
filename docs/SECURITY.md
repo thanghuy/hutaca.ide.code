@@ -1,0 +1,123 @@
+# Bảo mật, antivirus và mạng bảo mật cao
+
+Tài liệu này giải thích vì sao `hutaca.exe` / bộ cài bị một số antivirus và mạng công ty báo là virus, những gì đã sửa trong repo, pipeline kiểm tra bảo mật, và việc cần làm để dùng được trong mạng bảo mật cao.
+
+## 1. Vì sao bị báo virus
+
+Hutaca không chứa mã độc. Các antivirus và EDR (Microsoft Defender for Endpoint, CrowdStrike, SentinelOne, Kaspersky, Bkav…) chặn nó vì **heuristic** (chấm điểm theo đặc điểm của file và hành vi), không phải vì trùng chữ ký virus. Các yếu tố làm điểm cao lên, xếp từ nặng nhất:
+
+| # | Yếu tố | Vì sao bị nghi |
+|---|---|---|
+| 1 | **Không ký số (Authenticode)**, cả `hutaca.exe` lẫn `…-setup.exe` | File không rõ ai phát hành, chưa có "danh tiếng" (SmartScreen/cloud reputation). Mạng bảo mật cao thường chỉ cho chạy file đã ký bởi publisher được duyệt (AppLocker/WDAC). **Đây là nguyên nhân chính.** |
+| 2 | File mới, ít người tải | Mô hình học máy trên cloud gắn nhãn kiểu `Trojan:Win32/Wacatac!ml`, `Program:Win32/Contebrew!ml` cho file lạ, chưa ký. |
+| 3 | Bộ cài Inno Setup chưa ký | Inno Setup bị mã độc dùng nhiều, nên bộ cài Inno chưa ký bị nghi sẵn. |
+| 4 | Thiếu thông tin phiên bản (Company, Copyright, OriginalFilename) và manifest | File "vô danh" bị chấm điểm cao hơn. *(đã sửa)* |
+| 5 | Ứng dụng GUI chạy `taskkill /F /T` ẩn | Hành vi giống mã độc tắt tiến trình (antivirus, backup). *(đã sửa)* |
+| 6 | Ứng dụng GUI chạy `cmd /C …`, PowerShell trong ConPTY, ẩn cửa sổ | Đúng chức năng của IDE (Run, Terminal) nhưng EDR theo dõi kiểu hành vi này. Không bỏ được; ký số làm nó được tin hơn. |
+| 7 | Kèm `install-debuggers.ps1`: PowerShell tải file từ Internet rồi giải nén | Mẫu "download cradle". *(đã thêm kiểm tra SHA-256 và chế độ offline; nên ký luôn script)* |
+
+Kết luận: các sửa trong repo giảm điểm heuristic, nhưng **chỉ ký số mới giải quyết triệt để** ở mạng bảo mật cao.
+
+## 2. Rà soát luồng bảo mật
+
+| Mức | Vấn đề | Trạng thái |
+|---|---|---|
+| Cao | Bản phát hành không ký số, không có checksum, không chứng minh được nguồn gốc build | Đã thêm `SHA256SUMS.txt`, chứng thực nguồn gốc build (GitHub attestation), SBOM. Bước ký số đã có sẵn trong `release.yml`, **bật khi có chứng thư** (mục 4). |
+| Cao | Mở một thư mục lạ là Hutaca tự chạy `node_modules/.bin/tsc(.cmd) --version` *của thư mục đó* (để tìm language server) | **Chưa sửa.** Một repo độc có thể để file `tsc` giả và chạy code khi vừa mở. Đề xuất: "Workspace Trust" như VS Code: chỉ chạy công cụ trong workspace sau khi người dùng bấm tin cậy thư mục. |
+| Trung bình | `git status` (chạy tự động) đọc `.git/config` của repo, có thể chạy chương trình trong `core.fsmonitor` | Đã sửa: luôn chạy với `-c core.fsmonitor=false`. |
+| Trung bình | Script cài debugger tải bản mới nhất từ GitHub, không kiểm tra gì | Đã sửa: so SHA-256 với mã băm GitHub công bố cho file đó; sai thì dừng. Thêm `--from` / `-From` để cài offline. |
+| Trung bình | Dừng tiến trình trên Windows bằng `taskkill /PID … /T /F` | Đã sửa: tiến trình chạy trong một Windows Job Object, Stop gọi `TerminateJobObject` (chỉ dùng lại `taskkill` nếu không tạo được job). |
+| Thấp | `hutaca.exe` thiếu thông tin phiên bản, không có manifest | Đã sửa: Company, Copyright, OriginalFilename, InternalName; manifest `asInvoker` (không bao giờ đòi quyền admin), Windows 10/11, long path. Bộ cài cũng có thông tin phiên bản. |
+| Thấp | `.hutaca/launch.toml` của workspace chạy lệnh tùy ý khi bấm Run/Debug | Đúng thiết kế (như `tasks.json` của VS Code): chỉ chạy khi người dùng bấm. Nên gộp vào Workspace Trust ở trên. |
+| Thấp | Trình gỡ cài đặt (`unins000.exe`) do Inno tạo chưa ký | Cần `SignTool` của Inno khi có chứng thư dạng ký cục bộ; với SignPath có thể để sau. |
+| OK | Debug adapter qua TCP | Chỉ lắng nghe `127.0.0.1`, không mở cổng ra mạng. |
+| OK | Quyền chạy | Không cần admin; bộ cài mặc định cài cho người dùng hiện tại (`PrivilegesRequired=lowest`). |
+| OK | Thư viện Rust | `cargo audit`: 411 crate, **không có lỗ hổng đã biết**; 3 cảnh báo "unmaintained" (`zbus_names`, `zvariant`, `zvariant_derive`, chỉ dùng trên Linux qua `rfd`). |
+
+## 3. Pipeline kiểm tra bảo mật
+
+`.github/workflows/security.yml` chạy mỗi lần push lên `main`, mỗi pull request, và thứ Hai hằng tuần (lỗ hổng mới được công bố cho code không đổi):
+
+| Job | Kiểm tra | Fail khi |
+|---|---|---|
+| `cargo-audit` | Lỗ hổng đã biết trong thư viện Rust (RustSec) | Có lỗ hổng (unmaintained chỉ cảnh báo) |
+| `dependency-review` | Thư viện mới mà pull request thêm vào | Có lỗ hổng từ mức *moderate* trở lên |
+| `codeql` | Phân tích tĩnh code Rust và các workflow (GitHub CodeQL) | Kết quả ở tab **Security → Code scanning** |
+| `secrets` | Mật khẩu, token, khóa lỡ commit, cả lịch sử (gitleaks) | Tìm thấy secret |
+| `workflows` | Lỗi cấu hình GitHub Actions: template injection, lộ token, quyền quá rộng (zizmor) | Kết quả ở tab Security |
+| `defender` | Build `hutaca.exe` + bộ cài như bản release, kiểm tra thông tin phiên bản, rồi **quét bằng Microsoft Defender** (bật lại cloud protection, gỡ exclusion của runner) | Defender gắn cờ một file |
+
+`release.yml` cũng quét Defender trước khi phát hành, và nếu có secret `VIRUSTOTAL_API_KEY` thì gửi mọi file lên VirusTotal (~70 engine; link báo cáo trong log). Dependabot (`.github/dependabot.yml`) mở PR cập nhật thư viện Rust và GitHub Actions mỗi tuần.
+
+Khi job `defender` fail: xem tên mối đe dọa trong log. Nếu là false positive (thường có đuôi `!ml`), gửi file cho Microsoft (mục 5), đừng tìm cách "né" antivirus (đổi packer, mã hóa chuỗi…): làm thế còn bị chặn nặng hơn.
+
+## 4. Ký số: việc cần làm để dùng được trong mạng bảo mật cao
+
+Các lựa chọn, tính đến cuối 2026, cho một dự án mã nguồn mở ở Việt Nam:
+
+| Cách | Chi phí | Ghi chú |
+|---|---|---|
+| **SignPath Foundation** (khuyên dùng) | Miễn phí cho mã nguồn mở | Repo public, giấy phép OSI (MIT là được), build tự động trên GitHub Actions, bật 2FA. Chứng thư đứng tên "SignPath Foundation"; README phải ghi *"Free code signing provided by SignPath.io, certificate by SignPath Foundation"* và có trang code signing policy. `release.yml` đã tích hợp sẵn. |
+| Chứng thư OV từ CA (Certum, Sectigo, SSL.com, DigiCert…) | ~25–400 USD/năm | Từ 6/2023 khóa phải nằm trong HSM: dùng ký trên cloud của CA (SSL.com eSigner, DigiCert KeyLocker…) hoặc Azure Key Vault Premium + AzureSignTool. Certum có gói rẻ cho nhà phát triển mã nguồn mở. Chứng thư đứng tên bạn / công ty. |
+| Azure Artifact Signing (Trusted Signing) | ~10 USD/tháng | Hiện chỉ cấp cho tổ chức ở Mỹ, Canada, EU, Anh và cá nhân ở Mỹ, Canada: **chưa dùng được từ Việt Nam**. |
+| Chứng thư EV | Đắt hơn | Từ 2024 không còn được SmartScreen tin ngay; không đáng tiền hơn OV cho trường hợp này. |
+
+### Bật ký số với SignPath
+
+1. Đăng ký tại <https://signpath.org/apply.html>.
+2. Trên SignPath: tạo project slug `hutaca-ide`, nối GitHub làm *trusted build system*, tạo signing policy `release-signing`, và hai *artifact configuration*:
+   - slug `exe`:
+     ```xml
+     <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+       <zip-file>
+         <pe-file path="hutaca.exe"><authenticode-sign/></pe-file>
+       </zip-file>
+     </artifact-configuration>
+     ```
+   - slug `setup`: như trên với `<pe-file path="Hutaca-*-windows-x64-setup.exe">`.
+3. Trên GitHub (Settings → Secrets and variables → Actions):
+   - Variable `SIGNPATH_ORGANIZATION_ID` (tùy chọn: `SIGNPATH_PROJECT`, `SIGNPATH_POLICY` nếu đặt tên khác).
+   - Secret `SIGNPATH_API_TOKEN`.
+4. Đẩy tag `v*`. Job `windows` ký `hutaca.exe` trước khi đóng gói, ký bộ cài, rồi kiểm tra chữ ký (fail nếu không hợp lệ). Không có biến trên thì vẫn build như cũ, không ký.
+
+Sau khi ký: SmartScreen cần thời gian (vài trăm lượt tải) để tích lũy danh tiếng, nhưng mạng công ty có thể duyệt ngay theo publisher.
+
+## 5. Khi vẫn bị chặn
+
+**Người phát hành (repo này):**
+- Gửi file cho Microsoft là "Software developer", chọn *Incorrectly detected*: <https://www.microsoft.com/wdsi/filesubmission>. Thường mất vài ngày.
+- Với các hãng khác: xem engine nào báo trên VirusTotal rồi gửi qua trang false-positive của hãng đó (Kaspersky, ESET, Bitdefender, Avast, Sophos, Trend Micro…). Gửi lại mỗi phiên bản mới cho tới khi có danh tiếng.
+
+**Bộ phận IT của mạng bảo mật cao:**
+- Kiểm tra file đúng là bản build từ repo này:
+  ```bash
+  gh attestation verify Hutaca-0.2.0-windows-x64-setup.exe --repo thanghuy/hutaca.ide.code
+  sha256sum -c SHA256SUMS.txt
+  ```
+  ```powershell
+  Get-AuthenticodeSignature .\hutaca.exe   # khi đã ký: Status = Valid
+  Get-FileHash .\hutaca.exe -Algorithm SHA256
+  ```
+- Duyệt theo **publisher** (khi đã ký) hoặc theo **hash** từng phiên bản trong Defender for Endpoint (*Indicators → File hash → Allow*), AppLocker hoặc WDAC.
+- Xem `hutaca-*-sbom.cdx.json` để rà danh sách thư viện.
+- Hoặc tự build từ mã nguồn trong mạng nội bộ (`cargo build --release -p hutaca-ide`) và ký bằng chứng thư nội bộ của công ty.
+- Mạng chặn GitHub: tải `netcoredbg-win64.zip` và `js-debug-dap-v*.tar.gz` ở máy khác, kiểm tra SHA-256, rồi cài offline:
+  ```powershell
+  scripts\install-debuggers.ps1 -From D:\hutaca-tools
+  ```
+  ```bash
+  scripts/install-debuggers.sh --from ~/hutaca-tools
+  ```
+
+## 6. Việc nên làm tiếp
+
+- [ ] Ký số bằng SignPath (mục 4): việc quan trọng nhất.
+- [ ] Workspace Trust: chưa chạy `tsc`, language server, debugger trong `node_modules` của thư mục, chưa cho Run, cho tới khi người dùng tin cậy thư mục.
+- [ ] Bộ cài MSI (WiX) bên cạnh Inno: IT triển khai qua Intune/GPO dễ hơn và ít bị heuristic hơn.
+- [ ] Ký luôn `install-debuggers.ps1` (cho máy đặt PowerShell `AllSigned`) và trình gỡ cài đặt.
+- [ ] Ghim GitHub Actions theo commit SHA (zizmor sẽ nhắc); Dependabot giữ chúng mới.
+- [ ] macOS: ký và notarize bằng Apple Developer ID (99 USD/năm) để Gatekeeper không chặn.
+
+## Báo lỗ hổng
+
+Gửi qua *Security → Report a vulnerability* của repo (chủ repo cần bật *Private vulnerability reporting* trong Settings → Security), đừng mở issue công khai.

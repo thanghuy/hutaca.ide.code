@@ -30,7 +30,9 @@ Tải bộ cài ở trang [Releases](https://github.com/thanghuy/hutaca.ide.code
 | Ubuntu/Debian | `hutaca_<phiên bản>_amd64.deb`: `sudo apt install ./hutaca_*_amd64.deb` |
 | Linux khác | `hutaca-<phiên bản>-linux-x64.tar.gz` |
 
-Bộ cài chưa ký số: Windows SmartScreen có thể hỏi (More info → Run anyway); macOS lần đầu mở bằng chuột phải → Open. Bộ cài do `.github/workflows/release.yml` build khi đẩy tag `v*` (script trong `packaging/`).
+Bộ cài chưa ký số: Windows SmartScreen có thể hỏi (More info → Run anyway); macOS lần đầu mở bằng chuột phải → Open. Bộ cài do `.github/workflows/release.yml` build khi đẩy tag `v*` (script trong `packaging/`), kèm `SHA256SUMS.txt`, chứng thực nguồn gốc build và SBOM.
+
+Antivirus hoặc mạng công ty báo virus? Xem [docs/SECURITY.md](docs/SECURITY.md): nguyên nhân, cách IT kiểm tra file, cài debugger offline, và kế hoạch ký số.
 
 Hoặc chạy từ mã nguồn:
 
@@ -106,6 +108,8 @@ Nút bánh răng trong RUN & DEBUG tạo file này từ cấu hình tự nhận.
 cargo test --workspace     # test các crate, cả test với language server thật nếu cài
 cargo clippy --workspace --all-targets -- -D warnings
 ```
+
+CI kiểm tra bảo mật (`.github/workflows/security.yml`): `cargo audit`, CodeQL, gitleaks, zizmor, dependency review, và quét `hutaca.exe` + bộ cài bằng Microsoft Defender.
 
 Kiến trúc: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Danh sách việc (đã làm / sẽ làm): [docs/TASKS.md](docs/TASKS.md).
 

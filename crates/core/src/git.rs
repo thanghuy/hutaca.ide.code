@@ -15,7 +15,9 @@ pub struct GitStatus {
 
 pub fn status(root: &Path) -> Option<GitStatus> {
     let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(root).args(["status", "--porcelain=v1", "-b", "-uall"]);
+    // A cloned repository's .git/config can name programs git runs on
+    // `status` (core.fsmonitor); merely opening a folder must not run them.
+    cmd.arg("-C").arg(root).args(["-c", "core.fsmonitor=false", "status", "--porcelain=v1", "-b", "-uall"]);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

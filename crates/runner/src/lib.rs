@@ -46,6 +46,10 @@ pub struct RunningProcess {
     pub id: ProcessId,
     pub name: String,
     pub pid: u32,
+    /// The Job Object holding the process and every process it starts, so
+    /// stop ends the whole tree without shelling out to `taskkill`.
+    #[cfg(windows)]
+    job: Option<job::Job>,
 }
 
 /// PATH for a command run in `cwd`: `node_modules/.bin` of `cwd` and its
@@ -96,6 +100,10 @@ pub fn spawn(spec: &RunSpec, events: Sender<RunEvent>, waker: Waker) -> io::Resu
         cmd.creation_flags(0x0800_0000 | 0x0000_0200); // CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
     }
     let mut child = cmd.spawn()?;
+    // Put the process in a job before it has started much: its children
+    // (`dotnet watch`, `ng serve` start several) join the job too.
+    #[cfg(windows)]
+    let job = job::Job::holding(&child);
     let id = spec.id;
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
@@ -111,7 +119,13 @@ pub fn spawn(spec: &RunSpec, events: Sender<RunEvent>, waker: Waker) -> io::Resu
         let _ = events.send(RunEvent::Exited { id, code });
         waker();
     });
-    Ok(RunningProcess { id, name: spec.name.clone(), pid })
+    Ok(RunningProcess {
+        id,
+        name: spec.name.clone(),
+        pid,
+        #[cfg(windows)]
+        job,
+    })
 }
 
 fn pump<R: Read + Send + 'static>(
@@ -158,12 +172,64 @@ impl RunningProcess {
         }
         #[cfg(windows)]
         {
+            // Console programs started without a console get no Ctrl+C, so
+            // there is no polite signal to send: end the job at once.
             let _ = grace;
-            use std::os::windows::process::CommandExt;
-            let _ = Command::new("taskkill")
-                .args(["/PID", &self.pid.to_string(), "/T", "/F"])
-                .creation_flags(0x0800_0000)
-                .output();
+            if !self.job.as_ref().is_some_and(job::Job::terminate) {
+                // No job (assigning can fail in a few sandboxes): the old way.
+                use std::os::windows::process::CommandExt;
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &self.pid.to_string(), "/T", "/F"])
+                    .creation_flags(0x0800_0000)
+                    .output();
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+mod job {
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject};
+
+    /// An anonymous Job Object, closed on drop. Closing it doesn't end the
+    /// processes in it (no KILL_ON_JOB_CLOSE): only [`Job::terminate`] does.
+    #[derive(Debug)]
+    pub struct Job(HANDLE);
+
+    // SAFETY: a kernel handle may be used and closed from any thread.
+    unsafe impl Send for Job {}
+    unsafe impl Sync for Job {}
+
+    impl Job {
+        /// A new job holding `child`, or `None` if Windows refuses.
+        pub fn holding(child: &Child) -> Option<Self> {
+            // SAFETY: plain Win32 calls; null attributes and name are allowed,
+            // and the process handle stays valid while `child` is borrowed.
+            unsafe {
+                let handle = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if handle.is_null() {
+                    return None;
+                }
+                let job = Job(handle);
+                (AssignProcessToJobObject(job.0, child.as_raw_handle() as HANDLE) != 0).then_some(job)
+            }
+        }
+
+        /// Ends every process in the job. False if that failed.
+        pub fn terminate(&self) -> bool {
+            // SAFETY: self.0 is a job handle owned by self.
+            unsafe { TerminateJobObject(self.0, 1) != 0 }
+        }
+    }
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            // SAFETY: closes the handle this Job owns, once.
+            unsafe { CloseHandle(self.0) };
         }
     }
 }
