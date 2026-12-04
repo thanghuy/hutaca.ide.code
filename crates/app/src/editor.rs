@@ -14,7 +14,8 @@ use egui::{
 use hutaca_core::highlight::tokenize;
 use hutaca_core::{Language, Problem, Severity, TokenKind};
 
-use crate::theme;
+use crate::icons::{self, Icon};
+use crate::theme::{self, icon_size};
 
 /// Files larger than this open read-only as plain text, to stay smooth.
 pub const HIGHLIGHT_LIMIT: usize = 2 * 1024 * 1024;
@@ -326,7 +327,7 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
                     StrokeKind::Outside,
                 ));
             } else {
-                bg.push(Shape::rect_filled(rect, 2.0, theme::YELLOW.gamma_multiply(0.22)));
+                bg.push(Shape::rect_filled(rect, 2.0, theme::WARNING.gamma_multiply(0.22)));
             }
         }
     }
@@ -350,25 +351,16 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
             font.clone(),
             number_color,
         );
-        let dot = pos2(gutter.left() + 11.0, mid);
+        // The breakpoint and the paused-line arrow: the debugger's codicons,
+        // in the slot left of the numbers.
+        let slot = pos2(gutter.left() + 11.0, mid);
         if state.breakpoints.is_some_and(|b| b.contains(&line)) {
-            painter.circle_filled(dot, 5.0, theme::RED);
+            icons::paint_sized(&painter, Icon::Breakpoint, slot, icon_size::MD, theme::DANGER);
         } else if hover_line == Some(line) {
-            painter.circle_filled(dot, 5.0, theme::RED.gamma_multiply(0.35));
+            icons::paint_sized(&painter, Icon::Breakpoint, slot, icon_size::MD, theme::DANGER.gamma_multiply(0.4));
         }
         if state.debug_line == Some(line) {
-            let x = gutter.left() + 4.0;
-            painter.add(Shape::convex_polygon(
-                vec![
-                    pos2(x, mid - 5.0),
-                    pos2(x + 9.0, mid - 5.0),
-                    pos2(x + 14.0, mid),
-                    pos2(x + 9.0, mid + 5.0),
-                    pos2(x, mid + 5.0),
-                ],
-                theme::YELLOW,
-                Stroke::new(1.0, theme::BG_EDITOR),
-            ));
+            icons::paint_sized(&painter, Icon::StackFrame, slot, icon_size::MD, theme::WARNING);
         }
     }
     if gutter_resp.clicked()
@@ -394,9 +386,9 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
         let y = origin.y + a.bottom() - 1.0;
         let (x0, x1) = (origin.x + a.left(), (origin.x + b.left()).max(origin.x + a.left() + char_w));
         let color = match p.severity {
-            Severity::Error => theme::RED,
-            Severity::Warning => theme::YELLOW,
-            Severity::Info => theme::BLUE,
+            Severity::Error => theme::DANGER,
+            Severity::Warning => theme::WARNING,
+            Severity::Info => theme::INFO,
         };
         let mut pts = Vec::new();
         let mut x = x0;

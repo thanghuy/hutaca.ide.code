@@ -10,6 +10,8 @@ crates/
   app     giao diện egui (binary `hutaca`)
 ```
 
+Trong `app`: `theme.rs` (token), `icons.rs` (Codicons), `widgets.rs` (component) là design system, mô tả ở [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md); `ui.rs`, `editor.rs`, `termview.rs` chỉ dùng chúng; `gallery.rs` là trang `--design-system`.
+
 ## Luồng
 
 - **UI một luồng.** `HutacaApp` giữ mọi trạng thái; `ui.rs` vẽ và trả về danh sách `Action`; `app.rs` áp dụng chúng. Nhờ vậy test có thể điều khiển app bằng `Action` mà không cần cửa sổ.
@@ -24,3 +26,4 @@ crates/
 - **Không tự viết parser cho C#/TS:** LSP lo độ chính xác; phần tìm văn bản là dự phòng nhanh, đủ tốt cho code ứng dụng thường gặp.
 - **DAP chứ không gọi trực tiếp debugger:** cùng một client cho .NET và trình duyệt, đổi adapter là xong.
 - **Cấu hình TOML** đọc được và sửa tay được; không có thì tự nhận từ file dự án.
+- **Icon là font (Codicons)** chứ không vẽ bằng hình hay nhúng SVG: một bộ thống nhất trên lưới 16px mà người dùng IDE đã quen, sắc nét mọi tỉ lệ, tô màu như chữ, không thêm thư viện render SVG.

@@ -111,8 +111,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 CI kiểm tra bảo mật (`.github/workflows/security.yml`): `cargo audit`, CodeQL, gitleaks, zizmor, dependency review, và quét `hutaca.exe` + bộ cài bằng Microsoft Defender.
 
-Kiến trúc: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Danh sách việc (đã làm / sẽ làm): [docs/TASKS.md](docs/TASKS.md).
+Kiến trúc: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design system (màu, chữ, khoảng cách, icon, component): [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md), xem trực tiếp bằng `cargo run -p hutaca-ide -- --design-system`. Danh sách việc (đã làm / sẽ làm): [docs/TASKS.md](docs/TASKS.md).
 
 ## English
 
-Hutaca is a small, fast IDE for running and debugging web (Angular, React) and C# projects, for a world where AI writes most of the code. It detects run configurations, runs and stops whole process trees, debugs .NET with netcoredbg and the browser with js-debug (both over DAP), and answers **Ctrl+F12 — who calls this function?** through the language server's call hierarchy or, without one, a fast parallel text search. Build with `cargo run --release -p hutaca-ide -- <folder>`; install debuggers with `scripts/install-debuggers.sh`. MIT licensed. Fonts: Inter and JetBrains Mono (SIL OFL 1.1). Code signing policy: [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
+Hutaca is a small, fast IDE for running and debugging web (Angular, React) and C# projects, for a world where AI writes most of the code. It detects run configurations, runs and stops whole process trees, debugs .NET with netcoredbg and the browser with js-debug (both over DAP), and answers **Ctrl+F12 — who calls this function?** through the language server's call hierarchy or, without one, a fast parallel text search. Build with `cargo run --release -p hutaca-ide -- <folder>`; install debuggers with `scripts/install-debuggers.sh`. MIT licensed. Fonts: Inter and JetBrains Mono (SIL OFL 1.1). Icons: [Codicons](https://github.com/microsoft/vscode-codicons) (CC BY 4.0). Design system: [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md), or run `hutaca --design-system`. Code signing policy: [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).

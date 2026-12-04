@@ -290,7 +290,7 @@ pub fn show(ui: &mut Ui, tab: &mut TermTab, request_focus: bool) -> TermOutput {
     // ----- Drawing -----------------------------------------------------------
     let painter = ui.painter_at(rect);
     let sel = tab.selection.filter(|(a, b)| a != b);
-    let sel_fill = Color32::from_rgba_unmultiplied(0xf0, 0x74, 0x2b, 0x50);
+    let sel_fill = theme::SELECTION;
     tab.term.screen(|s| {
         let (cur_r, cur_c) = s.cursor_position();
         let show_cursor = !s.hide_cursor() && s.scrollback() == 0 && alive;
@@ -407,7 +407,7 @@ pub fn show(ui: &mut Ui, tab: &mut TermTab, request_focus: bool) -> TermOutput {
                 pos2(rect.right() - galley.size().x - 22.0, rect.top() + 6.0),
                 galley.size() + vec2(14.0, 6.0),
             );
-            painter.rect_filled(r, 5.0, theme::BG_CARD);
+            painter.rect_filled(r, theme::radius::SM + 1, theme::BG_CARD);
             painter.galley(r.min + vec2(7.0, 3.0), galley, theme::TEXT);
         }
     });
@@ -418,7 +418,13 @@ pub fn show(ui: &mut Ui, tab: &mut TermTab, request_focus: bool) -> TermOutput {
         let galley = painter.layout_no_wrap(msg, FontId::proportional(theme::FS_UI), theme::TEXT);
         let size = galley.size() + vec2(24.0, 12.0);
         let r = Rect::from_min_size(pos2(rect.center().x - size.x / 2.0, rect.bottom() - size.y - 10.0), size);
-        painter.rect(r, 7.0, theme::BG_CARD, Stroke::new(1.0, theme::BORDER_STRONG), egui::StrokeKind::Inside);
+        painter.rect(
+            r,
+            theme::radius::LG,
+            theme::BG_CARD,
+            Stroke::new(1.0, theme::BORDER_STRONG),
+            egui::StrokeKind::Inside,
+        );
         painter.galley(r.min + vec2(12.0, 6.0), galley, theme::TEXT);
     }
     out.focused = resp.has_focus();

@@ -10,7 +10,8 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Build release nhỏ: LTO thin, strip, panic=abort; dependency build tối ưu ngay cả bản dev
 - [x] Giao diện egui/eframe (vẽ bằng GPU, một luồng UI, công việc nặng chạy ở luồng nền rồi đánh thức UI)
 - [x] Font kèm theo: Inter + JetBrains Mono (đủ dấu tiếng Việt, ligature `=>`), giấy phép OFL
-- [x] Icon vẽ bằng code (không cần ảnh, không lỗi font)
+- [x] Design system ([DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)): token màu/khoảng cách/bo góc/cỡ chữ/đổ bóng trong `theme.rs`, component dùng chung trong `widgets.rs`, catalogue sống `hutaca --design-system`; chữ đạt WCAG AA (có test)
+- [x] Bộ icon chuẩn: Codicons (font icon của VS Code, CC BY 4.0), 77 icon theo ý nghĩa, test kiểm tra mọi glyph có trong font
 - [x] Nhớ trạng thái: workspace, tab đang mở, breakpoint, cấu hình đang chọn, ngôn ngữ
 - [x] Dòng lệnh: `hutaca [THƯ MỤC] [FILE[:DÒNG]]…`, `--version`, `--help`
 - [x] CI: fmt, clippy, test, build release trên Ubuntu, macOS, Windows — xanh cả ba
