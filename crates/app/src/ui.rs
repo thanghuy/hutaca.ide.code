@@ -26,6 +26,9 @@ fn rel(app: &HutacaApp, path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
+/// Below this window width the Run and Debug bar starts folded.
+const NARROW_WINDOW: f32 = 1000.0;
+
 impl HutacaApp {
     pub fn draw(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
@@ -37,10 +40,19 @@ impl HutacaApp {
         self.on_focus_change(ctx.input(|i| i.focused));
         self.poll();
         self.shortcuts(&ctx);
+        if !self.layout_fitted {
+            // Both side bars leave a narrow window too little editor: start
+            // with Run and Debug folded (F5 or its activity icon opens it).
+            self.layout_fitted = true;
+            if ui.available_width() < NARROW_WINDOW {
+                self.run_panel_open = false;
+            }
+        }
         self.titlebar(ui);
         self.status_bar(ui);
         self.activity_bar(ui);
         self.sidebar(ui);
+        self.run_panel(ui);
         self.bottom_panel(ui);
         self.central(ui);
         self.popups(&ctx);
@@ -331,43 +343,69 @@ impl HutacaApp {
 
     // ----- Activity bar and side bar -------------------------------------------
 
+    /// The two activity bars: the source views on the left, Run and Debug on
+    /// the right. Clicking the active icon again hides its side bar.
     fn activity_bar(&mut self, ui: &mut Ui) {
-        Panel::left("activity")
-            .exact_size(size::ACTIVITY_BAR)
-            .resizable(false)
-            .frame(Frame::new().fill(theme::BG_ACTIVITY).inner_margin(theme::margin(space::SM, space::MD)))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = space::XS;
-                let items = [
-                    (Activity::Explorer, Icon::Files, self.l("Explorer", "Thư mục")),
-                    (Activity::Search, Icon::Search, self.l("Search (Ctrl+Shift+F)", "Tìm kiếm (Ctrl+Shift+F)")),
-                    (Activity::Run, Icon::RunDebug, self.l("Run & Debug", "Chạy & Debug")),
-                    (Activity::Git, Icon::SourceControl, "Git"),
-                ];
-                let mut chosen = None;
-                for (act, icon, tip) in items {
-                    let selected = self.activity == act && self.sidebar_open;
-                    let color = if selected { theme::TEXT } else { theme::TEXT_WEAK };
-                    let r = icons::button(ui, icon, color, size::CONTROL_XL, tip);
-                    if selected {
-                        let bar = egui::Rect::from_min_size(
-                            egui::pos2(r.rect.left() - space::SM, r.rect.top() + space::SM),
-                            vec2(2.0, r.rect.height() - 2.0 * space::SM),
-                        );
-                        widgets::selection_bar(ui, bar);
-                    }
-                    if r.clicked() {
-                        chosen = Some(act);
-                    }
+        let frame = Frame::new().fill(theme::BG_ACTIVITY).inner_margin(theme::margin(space::SM, space::MD));
+        Panel::left("activity").exact_size(size::ACTIVITY_BAR).resizable(false).frame(frame).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = space::XS;
+            let items = [
+                (Activity::Explorer, Icon::Files, self.l("Explorer", "Thư mục")),
+                (Activity::Search, Icon::Search, self.l("Search (Ctrl+Shift+F)", "Tìm kiếm (Ctrl+Shift+F)")),
+                (Activity::Git, Icon::SourceControl, "Git"),
+            ];
+            let mut chosen = None;
+            for (act, icon, tip) in items {
+                if activity_button(ui, icon, self.activity == act && self.sidebar_open, Side::Left, tip).clicked() {
+                    chosen = Some(act);
                 }
-                if let Some(c) = chosen {
-                    // The active icon again hides the side bar, for a small window.
-                    self.sidebar_open = !(self.sidebar_open && self.activity == c);
-                    self.activity = c;
-                }
-            });
+            }
+            if let Some(c) = chosen {
+                self.sidebar_open = !(self.sidebar_open && self.activity == c);
+                self.activity = c;
+            }
+        });
+        Panel::right("activity-right").exact_size(size::ACTIVITY_BAR).resizable(false).frame(frame).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = space::XS;
+            let tip = self.l("Run & Debug", "Chạy & Debug");
+            if activity_button(ui, Icon::RunDebug, self.run_panel_open, Side::Right, tip).clicked() {
+                self.run_panel_open = !self.run_panel_open;
+            }
+        });
     }
 
+    /// A side bar's title row, with its actions on the right.
+    fn side_header(&self, ui: &mut Ui, title: &str, settings: bool, reload: bool, a: &mut Vec<Action>) {
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), size::HEADER),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.add_space(space::XS);
+                ui.label(widgets::panel_title(title));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = space::XXS;
+                    let tip = self.l("Edit .hutaca/launch.toml", "Sửa .hutaca/launch.toml");
+                    if settings && icons::button(ui, Icon::Settings, theme::TEXT_WEAK, size::CONTROL_SM, tip).clicked()
+                    {
+                        a.push(Action::EditLaunchFile);
+                    }
+                    let tip = self.l("Reload", "Tải lại");
+                    if reload && icons::button(ui, Icon::Refresh, theme::TEXT_WEAK, size::CONTROL_SM, tip).clicked() {
+                        a.push(Action::Reload);
+                    }
+                });
+            },
+        );
+    }
+
+    fn side_frame() -> Frame {
+        Frame::new()
+            .fill(theme::BG_PANEL)
+            .inner_margin(Margin { left: 10, right: 10, top: 0, bottom: space::MD as i8 })
+            .stroke(Stroke::new(1.0, theme::BORDER))
+    }
+
+    /// The left side bar: Explorer, Search or Git.
     fn sidebar(&mut self, ui: &mut Ui) {
         if !self.sidebar_open {
             return;
@@ -375,64 +413,45 @@ impl HutacaApp {
         let mut a = Vec::new();
         let width = ui.available_width();
         Panel::left("sidebar")
-            .default_size((width * 0.24).clamp(240.0, 320.0))
-            .min_size(200.0)
-            .max_size((width * 0.5).max(220.0))
+            .default_size((width * 0.2).clamp(180.0, 300.0))
+            .min_size(180.0)
+            .max_size((width * 0.4).max(200.0))
             .resizable(true)
-            .frame(
-                Frame::new()
-                    .fill(theme::BG_PANEL)
-                    .inner_margin(Margin { left: 10, right: 10, top: 0, bottom: space::MD as i8 })
-                    .stroke(Stroke::new(1.0, theme::BORDER)),
-            )
+            .frame(Self::side_frame())
             .show(ui, |ui| {
-                // The panel's title row, with its actions on the right.
                 let title = match self.activity {
-                    Activity::Run => self.l("Run and Debug", "Chạy và Debug"),
                     Activity::Explorer => self.l("Explorer", "Thư mục"),
                     Activity::Search => self.l("Search", "Tìm kiếm"),
                     Activity::Git => "Git",
                 };
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), size::HEADER),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        ui.add_space(space::XS);
-                        ui.label(widgets::panel_title(title));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = space::XXS;
-                            if self.activity == Activity::Run
-                                && icons::button(
-                                    ui,
-                                    Icon::Settings,
-                                    theme::TEXT_WEAK,
-                                    size::CONTROL_SM,
-                                    self.l("Edit .hutaca/launch.toml", "Sửa .hutaca/launch.toml"),
-                                )
-                                .clicked()
-                            {
-                                a.push(Action::EditLaunchFile);
-                            }
-                            if matches!(self.activity, Activity::Run | Activity::Explorer | Activity::Git)
-                                && icons::button(
-                                    ui,
-                                    Icon::Refresh,
-                                    theme::TEXT_WEAK,
-                                    size::CONTROL_SM,
-                                    self.l("Reload", "Tải lại"),
-                                )
-                                .clicked()
-                            {
-                                a.push(Action::Reload);
-                            }
-                        });
-                    },
-                );
+                self.side_header(ui, title, false, self.activity != Activity::Search, &mut a);
                 ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.activity {
-                    Activity::Run => self.run_view(ui, &mut a),
                     Activity::Explorer => self.explorer_view(ui, &mut a),
                     Activity::Search => self.search_view(ui, &mut a),
                     Activity::Git => self.git_view(ui, &mut a),
+                });
+            });
+        self.actions.extend(a);
+    }
+
+    /// The right side bar: run configurations, call stack, variables,
+    /// breakpoints, tools.
+    fn run_panel(&mut self, ui: &mut Ui) {
+        if !self.run_panel_open {
+            return;
+        }
+        let mut a = Vec::new();
+        let width = ui.available_width();
+        Panel::right("run-panel")
+            .default_size((width * 0.24).clamp(220.0, 340.0))
+            .min_size(200.0)
+            .max_size((width * 0.45).max(240.0))
+            .resizable(true)
+            .frame(Self::side_frame())
+            .show(ui, |ui| {
+                self.side_header(ui, self.l("Run and Debug", "Chạy và Debug"), true, true, &mut a);
+                ScrollArea::vertical().id_salt("run-panel").auto_shrink([false, false]).show(ui, |ui| {
+                    self.run_view(ui, &mut a);
                 });
             });
         self.actions.extend(a);
@@ -539,16 +558,21 @@ impl HutacaApp {
                     Label::new(RichText::new(name).color(if ok { theme::TEXT } else { theme::TEXT_WEAK }))
                         .selectable(false),
                 );
-                ui.add(
-                    Label::new(RichText::new(what).color(theme::TEXT_FAINT).size(theme::FS_SMALL)).selectable(false),
-                );
-                if !ok {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // Right to left: "missing" keeps its place, the detail is cut to what is left.
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if !ok {
                         ui.label(
                             RichText::new(self.l("missing", "chưa cài")).color(theme::WARNING).size(theme::FS_SMALL),
                         );
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(
+                            Label::new(RichText::new(what).color(theme::TEXT_FAINT).size(theme::FS_SMALL))
+                                .truncate()
+                                .selectable(false),
+                        );
                     });
-                }
+                });
             })
             .on_hover_text(tip);
         };
@@ -1819,4 +1843,27 @@ fn vars_tree(ui: &mut Ui, nodes: &[VarNode], path: &mut Vec<usize>, a: &mut Vec<
         }
         path.pop();
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Left,
+    Right,
+}
+
+/// An activity bar icon: brighter when its side bar is open, with the accent
+/// bar on the window's edge.
+fn activity_button(ui: &mut Ui, icon: Icon, selected: bool, side: Side, tip: &str) -> egui::Response {
+    let color = if selected { theme::TEXT } else { theme::TEXT_WEAK };
+    let r = icons::button(ui, icon, color, size::CONTROL_XL, tip);
+    if selected {
+        let x = match side {
+            Side::Left => r.rect.left() - space::SM,
+            Side::Right => r.rect.right() + space::SM - 2.0,
+        };
+        let bar =
+            Rect::from_min_size(egui::pos2(x, r.rect.top() + space::SM), vec2(2.0, r.rect.height() - 2.0 * space::SM));
+        widgets::selection_bar(ui, bar);
+    }
+    r
 }

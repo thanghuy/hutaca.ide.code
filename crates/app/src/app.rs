@@ -41,10 +41,11 @@ impl Lang {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What the left side bar shows: the source. Run and Debug has a side bar
+/// of its own, on the right.
 pub enum Activity {
     Explorer,
     Search,
-    Run,
     Git,
 }
 
@@ -253,6 +254,10 @@ pub struct HutacaApp {
     pub build_problems: BTreeMap<String, Vec<Problem>>,
     /// The side bar is shown (clicking the active activity icon hides it).
     pub sidebar_open: bool,
+    /// The Run and Debug side bar, on the right.
+    pub run_panel_open: bool,
+    /// The side bars were fitted to the first frame's window width.
+    pub layout_fitted: bool,
     /// Give the keyboard to the workspace search field / terminal input on the next frame.
     pub focus_search: bool,
     pub focus_terminal: bool,
@@ -331,7 +336,7 @@ impl HutacaApp {
             config_source: ConfigSource::Detected,
             config_error: None,
             selected_config: 0,
-            activity: Activity::Run,
+            activity: Activity::Explorer,
             docs: Vec::new(),
             active: None,
             bottom_tab: BottomTab::Output,
@@ -340,6 +345,8 @@ impl HutacaApp {
             next_pid: 1,
             build_problems: BTreeMap::new(),
             sidebar_open: true,
+            run_panel_open: true,
+            layout_fitted: false,
             focus_search: false,
             focus_terminal: false,
             lsp_problems: HashMap::new(),
@@ -869,6 +876,8 @@ impl HutacaApp {
     // ----- Debugging ---------------------------------------------------------
 
     pub fn start_debug(&mut self, index: usize) {
+        // The call stack and the variables are in the Run and Debug side bar.
+        self.run_panel_open = true;
         if let Some(d) = &self.debug {
             if d.stopped.is_some() {
                 self.debug_continue();

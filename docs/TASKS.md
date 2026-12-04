@@ -27,13 +27,14 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Thanh tiêu đề: logo, tên, menu workspace (đổi thư mục, đổi ngôn ngữ Việt/Anh)
 - [x] Viên "▸ OneApi · .NET ⌄" chọn cấu hình + ▶ Run, ▷ Debug, ■ Stop
 - [x] Thanh debug khi đang dừng: Continue, Step over/into/out, Stop
-- [x] Thanh hoạt động: Explorer, Search, Run (thanh cam bên trái), Git
+- [x] Thanh hoạt động: trái Explorer, Search, Git (thanh cam mép trái); phải Run & Debug (thanh cam mép phải)
+- [x] Bố cục mặc định: mã nguồn bên trái, Run & Debug bên phải; cửa sổ < 1000px thì khung phải thu gọn
 - [x] Khung RUN & DEBUG: thẻ cấu hình (viền cam khi chọn, ▶/▷ trên từng thẻ), BREAKPOINTS ("Click lề trái editor để đặt"), DEBUGGER (.NET → netcoredbg, Angular/React → js-debug, có/không có)
 - [x] Tab editor có nhãn ngôn ngữ (C#, TS…), dấu ● khi chưa lưu, breadcrumb `backend › OneApi › Controllers › OrdersController.cs`
 - [x] Khung dưới: Output / Terminal / Problems (đếm lỗi), dòng gợi ý "Bấm ▶ Run hoặc Debug (F5)…"
 - [x] Màn hình chào khi chưa mở file / chưa mở thư mục
 - [x] So sánh với ảnh thiết kế bằng ảnh chụp tự động (Xvfb + xdotool)
-- [x] Cửa sổ nhỏ (760×480): khung bên ẩn được, khung bên và khung dưới co theo cửa sổ
+- [x] Cửa sổ nhỏ (760×480): hai khung bên ẩn được, khung bên và khung dưới co theo cửa sổ
 - [ ] Thanh tab cuộn ngang khi quá nhiều tab
 - [ ] Hiện ⌘ thay cho Ctrl trong chú thích phím trên macOS
 

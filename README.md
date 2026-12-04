@@ -15,7 +15,7 @@ IDE nhẹ viết bằng Rust, chỉ để **chạy và debug** web (Angular, Rea
 - **Ctrl+F12: hàm nào gọi hàm này** (cũng Alt+Shift+H, hoặc chuột phải → *Show callers*). Dùng language server (call hierarchy) khi có, không thì tìm theo văn bản song song trên mọi file cùng họ ngôn ngữ, bỏ qua comment và chuỗi. Danh sách mở ngay cạnh, ↑/↓/Enter để nhảy.
 - **F12: tới định nghĩa** (LSP hoặc tìm văn bản). Từ khoá như `var` được bỏ qua.
 - Editor gọn: tô màu C#, TS/JS, HTML, CSS, JSON, SQL…; lưu Ctrl+S; tìm trong file Ctrl+F; mở nhanh Ctrl+P; tìm toàn workspace Ctrl+Shift+F; Explorer; Git (nhánh, file đổi); Terminal thật (PTY, Ctrl+`): nhiều tab, màu 256/truecolor, chạy được vim/less/htop, chọn để copy, Ctrl+Shift+C/V, cuộn lịch sử. Thanh trạng thái: nhánh git, số lỗi/cảnh báo, cấu hình đang chạy, dòng/cột, ngôn ngữ, language server. Breakpoint đi theo dòng code khi sửa; hỏi trước khi đóng tab hoặc thoát mà chưa lưu.
-- Cửa sổ nhỏ: bấm lại icon đang chọn ở thanh trái để ẩn/hiện khung bên.
+- Bố cục: mã nguồn bên trái (Explorer, Search, Git), **Run & Debug bên phải**, editor ở giữa. Bấm lại icon đang chọn ở thanh trái để ẩn/hiện khung trái; icon ▷ ở thanh phải ẩn/hiện khung Run & Debug (tự mở khi bấm Debug). Cửa sổ hẹp hơn 1000px thì khung phải khởi động ở trạng thái thu gọn.
 - Giao diện tiếng Việt / English (menu workspace), nhớ workspace, tab đang mở, breakpoint và cấu hình đang chọn.
 - macOS, Linux, Windows. Một file chạy ~15 MB, khởi động tức thì, vẽ bằng GPU (egui).
 

@@ -220,7 +220,22 @@ Bộ icon là **[Codicons](https://github.com/microsoft/vscode-codicons)** — f
 | `SymbolVariable` | `symbol-variable` | `EA88` | Variable |
 | `SymbolNamespace` | `symbol-namespace` | `EA8B` | Namespace, object |
 
-## 5. Component (`widgets.rs`)
+## 5. Bố cục cửa sổ
+
+```
+┌ titlebar ───────────────────────────────────────────────────┐
+│ act │ khung trái    │ editor              │ Run & Debug │ act │
+│ bar │ Explorer /    │                     │ cấu hình,   │ bar │
+│     │ Search / Git  ├─────────────────────┤ call stack, │     │
+│     │               │ Output/Terminal/... │ biến, tool  │     │
+└ status bar ─────────────────────────────────────────────────┘
+```
+
+- Mã nguồn bên trái, chạy và debug bên phải. Mỗi bên có thanh hoạt động riêng (`ACTIVITY_BAR`), vạch accent của mục đang chọn nằm ở mép cửa sổ.
+- Khung trái rộng mặc định 20% cửa sổ (180–300), khung phải 24% (220–340); cả hai kéo được.
+- Cửa sổ hẹp hơn 1000px: khung Run & Debug khởi động thu gọn; Debug (F5) tự mở lại.
+
+## 6. Component (`widgets.rs`)
 
 ![Design system: component](design-system-components.png)
 
