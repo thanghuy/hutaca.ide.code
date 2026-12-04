@@ -81,7 +81,7 @@ fn swatches(ui: &mut Ui, width: f32, items: &[(&str, Color32)]) {
         Frame::new()
             .fill(theme::BG_EDITOR)
             .stroke(Stroke::new(1.0, theme::BORDER))
-            .corner_radius(radius::LG)
+            .corner_radius(radius::BASE)
             .inner_margin(Margin::same(space::MD as i8))
             .show(ui, |ui| {
                 ui.vertical(|ui| {
@@ -90,7 +90,7 @@ fn swatches(ui: &mut Ui, width: f32, items: &[(&str, Color32)]) {
                     let (r, _) = ui.allocate_exact_size(vec2(132.0, 36.0), Sense::hover());
                     ui.painter().rect(
                         r,
-                        radius::MD,
+                        radius::SMALL,
                         *color,
                         Stroke::new(1.0, theme::BORDER_STRONG),
                         egui::StrokeKind::Inside,
@@ -109,7 +109,7 @@ impl Gallery {
         self.width = ui.available_width();
         ui.horizontal(|ui| {
             let (rect, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
-            ui.painter().rect_filled(rect, radius::LG, theme::ACCENT);
+            ui.painter().rect_filled(rect, radius::BASE, theme::ACCENT);
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -296,7 +296,11 @@ impl Gallery {
     }
 
     fn scales(&mut self, ui: &mut Ui) {
-        heading(ui, "Spacing · radius · elevation", "A 4-point grid; radii grow with the size of the thing.");
+        heading(
+            ui,
+            "Spacing · radius · elevation",
+            "A 4-point grid; one 8px radius, 6 under 24px, outer frames 8 + gap.",
+        );
         caption(ui, "Spacing");
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::XL;
@@ -324,26 +328,61 @@ impl Gallery {
         caption(ui, "Radius");
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::XL;
-            for (name, r) in [
-                ("XS", radius::XS),
-                ("SM", radius::SM),
-                ("MD", radius::MD),
-                ("LG", radius::LG),
-                ("XL", radius::XL),
-                ("FULL", radius::FULL),
-            ] {
-                ui.vertical(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(vec2(56.0, 36.0), Sense::hover());
-                    ui.painter().rect(
-                        rect,
-                        r,
-                        theme::BG_CARD,
-                        Stroke::new(1.0, theme::BORDER_STRONG),
-                        egui::StrokeKind::Inside,
+            // Each radius on the shape it is for, so the curves can be compared.
+            let swatch = |ui: &mut Ui, rect: egui::Rect, r: u8| {
+                ui.painter().rect(
+                    rect,
+                    r,
+                    theme::BG_CARD,
+                    Stroke::new(1.0, theme::BORDER_STRONG),
+                    egui::StrokeKind::Inside,
+                );
+            };
+            let label = |ui: &mut Ui, text: String| {
+                ui.label(RichText::new(text).size(11.0).color(theme::TEXT_WEAK));
+            };
+            ui.vertical(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(72.0, 40.0), Sense::hover());
+                swatch(ui, egui::Rect::from_center_size(r.center(), vec2(40.0, 20.0)), radius::SMALL);
+                label(ui, format!("SMALL {} · < 24px", radius::SMALL));
+            });
+            ui.vertical(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(72.0, 40.0), Sense::hover());
+                swatch(ui, egui::Rect::from_center_size(r.center(), vec2(64.0, size::CONTROL_MD)), radius::BASE);
+                label(ui, format!("BASE {}", radius::BASE));
+            });
+            ui.vertical(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(72.0, 40.0), Sense::hover());
+                let inner = egui::Rect::from_center_size(r.center(), vec2(60.0, size::CONTROL_MD));
+                swatch(ui, inner, radius::BASE);
+                ui.painter().rect_stroke(
+                    inner.expand(radius::RING_GAP),
+                    radius::RING,
+                    Stroke::new(1.0, theme::ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+                label(ui, format!("RING {} · focus", radius::RING));
+            });
+            ui.vertical(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(96.0, 40.0), Sense::hover());
+                let outer =
+                    egui::Rect::from_center_size(r.center(), vec2(92.0, size::CONTROL_MD + 2.0 * radius::WRAP_GAP));
+                swatch(ui, outer, radius::WRAP);
+                let gap = radius::WRAP_GAP;
+                for x in [0.0, 1.0, 2.0] {
+                    let b = egui::Rect::from_min_size(
+                        outer.min + vec2(gap + x * (size::CONTROL_MD + space::XXS), gap),
+                        vec2(size::CONTROL_MD, size::CONTROL_MD),
                     );
-                    ui.label(RichText::new(format!("{name} {r}")).size(11.0).color(theme::TEXT_WEAK));
-                });
-            }
+                    ui.painter().rect_filled(b, radius::BASE, theme::BG_HOVER);
+                }
+                label(ui, format!("WRAP {} · 8 + {gap}", radius::WRAP));
+            });
+            ui.vertical(|ui| {
+                let (r, _) = ui.allocate_exact_size(vec2(56.0, 40.0), Sense::hover());
+                swatch(ui, egui::Rect::from_center_size(r.center(), vec2(36.0, icon_size::MD)), radius::FULL);
+                label(ui, "FULL · pill".into());
+            });
         });
         caption(ui, "Elevation");
         ui.horizontal(|ui| {
@@ -352,7 +391,7 @@ impl Gallery {
                 Frame::new()
                     .fill(theme::BG_CARD)
                     .stroke(Stroke::new(1.0, theme::BORDER_STRONG))
-                    .corner_radius(radius::XL)
+                    .corner_radius(radius::BASE)
                     .shadow(shadow)
                     .inner_margin(Margin::same(space::XL as i8))
                     .show(ui, |ui| {
@@ -373,7 +412,12 @@ impl Gallery {
                 ui.vertical(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(56.0, 40.0), Sense::hover());
                     let b = egui::Rect::from_min_size(r.left_bottom() - vec2(0.0, h), vec2(h, h));
-                    ui.painter().rect_stroke(b, radius::MD, Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+                    ui.painter().rect_stroke(
+                        b,
+                        radius::fit(h),
+                        Stroke::new(1.0, theme::ACCENT),
+                        egui::StrokeKind::Inside,
+                    );
                     ui.label(RichText::new(format!("{name} {h}")).size(11.0).color(theme::TEXT_WEAK));
                 });
             }
@@ -417,7 +461,7 @@ impl Gallery {
             cells(ui, group, self.width, 236.0, list, |ui, &icon| {
                 let (rect, r) = ui.allocate_exact_size(vec2(236.0, 32.0), Sense::hover());
                 if r.hovered() {
-                    ui.painter().rect_filled(rect, radius::MD, theme::BG_HOVER);
+                    ui.painter().rect_filled(rect, radius::BASE, theme::BG_HOVER);
                 }
                 icons::paint_sized(
                     ui.painter(),
@@ -508,7 +552,12 @@ impl Gallery {
                 "Toggle",
             );
             if case {
-                ui.painter().rect_stroke(r.rect, radius::MD, Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(
+                    r.rect,
+                    radius::BASE,
+                    Stroke::new(1.0, theme::ACCENT),
+                    egui::StrokeKind::Inside,
+                );
             }
             if r.clicked() {
                 self.case = !case;
@@ -622,7 +671,7 @@ impl Gallery {
         ui.columns(2, |cols| {
             let ui = &mut cols[0];
             caption(ui, "Empty state");
-            Frame::new().fill(theme::BG_EDITOR).corner_radius(radius::LG).inner_margin(Margin::same(12)).show(
+            Frame::new().fill(theme::BG_EDITOR).corner_radius(radius::BASE).inner_margin(Margin::same(12)).show(
                 ui,
                 |ui| {
                     ui.set_width(ui.available_width());

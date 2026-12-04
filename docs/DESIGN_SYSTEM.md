@@ -19,7 +19,7 @@ cargo run -p hutaca-ide -- --design-system
 
 ## Nguyên tắc
 
-1. **Không số cứng trong view.** `ui.rs`, `editor.rs`, `termview.rs` chỉ dùng token (`theme::space::MD`, `theme::radius::LG`, `theme::size::HEADER`…). Cần một giá trị mới thì thêm token, đừng viết `8.0`.
+1. **Không số cứng trong view.** `ui.rs`, `editor.rs`, `termview.rs` chỉ dùng token (`theme::space::MD`, `theme::radius::BASE`, `theme::size::HEADER`…). Cần một giá trị mới thì thêm token, đừng viết `8.0`.
 2. **Màu theo ý nghĩa, không theo sắc.** View dùng `TEXT_WEAK`, `DANGER`, `ACTION_RUN`, không dùng `palette::GRAY_12` hay `RED_500`. Đổi bảng màu chỉ sửa `theme.rs`.
 3. **Một hành động, một icon, một màu — ở mọi nơi.** Run luôn là `Icon::Run` màu `ACTION_RUN` (xanh lá), Debug là `Icon::Debug` màu accent, Stop đỏ, các bước debug xanh dương. Thanh tiêu đề, thẻ cấu hình, status bar, Output đều giống nhau.
 4. **Đọc được.** Chữ đạt WCAG 2.1 AA (≥ 4.5:1) trên mọi nền chứa chữ; test `theme::tests::text_tokens_meet_wcag_aa` chặn CI nếu một token tụt dưới ngưỡng.
@@ -89,7 +89,17 @@ Inter (giao diện) và JetBrains Mono (code), nhúng sẵn, đủ dấu tiếng
 
 **`theme::space`** — lưới 4 điểm: `XXS 2 · XS 4 · SM 6 · MD 8 · LG 12 · XL 16 · XXL 24 · XXXL 32`.
 
-**`theme::radius`** — vật càng lớn bo càng nhiều: `XS 2` (thanh chọn) · `SM 4` (phím, nút ×) · `MD 6` (nút, ô, dòng) · `LG 8` (thẻ, toolbar, menu, toast) · `XL 10` (hộp thoại) · `FULL` (badge).
+**`theme::radius`** — **một bán kính: 8px** cho mọi thứ (nút, ô nhập, dòng danh sách, tab terminal, thẻ, toast, hộp thoại). Có ba giá trị suy ra để các đường cong vẫn cùng một họ:
+
+| Token | Giá trị | Dùng khi | Lý do |
+|---|---|---|---|
+| `BASE` | 8 | Mọi hình cao từ 24px | Số gốc |
+| `SMALL` | 6 | Hình thấp hơn 24px: phím tắt, nút × trên tab, mục status bar, nút icon 18–22px | Bo 8 trên khối 18px gần thành viên thuốc; 6 giữ đúng tỉ lệ bo/chiều cao của 8 trên nút 26px |
+| `RING` | 10 = 8 + 2 | Viền focus cách hình 2px | Đồng tâm với góc 8 bên trong |
+| `WRAP` | 12 = 8 + 4 | Khung ôm sát các nút 8px với khe `space::XS`: thanh Run/Debug, menu | Đồng tâm: góc ngoài = góc trong + khe |
+| `FULL` | viên thuốc | Badge đếm, thanh chọn | |
+
+`radius::fit(h)` chọn giữa `SMALL` và `BASE` theo chiều cao, dùng cho widget có nhiều cỡ (nút icon). Hình chạm mép vùng (tab editor, thanh tiêu đề, khung bên) để vuông.
 
 **`theme::size`** — chiều cao control: `CONTROL_XS 18` (× trong tab/dòng) · `CONTROL_SM 22` (nút trên header) · `CONTROL_MD 26` (mặc định, toolbar Run) · `CONTROL_LG 32` (nút hộp thoại lớn) · `CONTROL_XL 36` (thanh hoạt động). Vùng cửa sổ: `TITLEBAR 46` · `ACTIVITY_BAR 48` · `HEADER 36` (mọi hàng tiêu đề: tab editor, tiêu đề khung bên, tab khung dưới) · `STATUS_BAR 24` · `TREE_INDENT 14`.
 
@@ -241,19 +251,20 @@ Bộ icon là **[Codicons](https://github.com/microsoft/vscode-codicons)** — f
 
 | Component | Hàm | Quy cách |
 |---|---|---|
-| Nút chữ | `button(ui, text, icon, Variant, large)` | Cao `CONTROL_MD` (lớn: `CONTROL_LG`), bo `MD`, đệm ngang `LG`, chữ SemiBold. `Primary` nền accent + chữ `ON_ACCENT` (một nút chính mỗi hộp thoại); `Secondary` nền thẻ + viền; `Ghost` trong suốt tới khi hover; `Danger` viền đỏ, hover nền đỏ (hành động phá huỷ: "Không lưu"). Tắt: nền thẻ, chữ `TEXT_DISABLED`. Focus: vòng accent. |
-| Nút icon | `icons::button(ui, icon, color, size, tooltip)` | Vuông, không viền; hover `BG_HOVER`, nhấn `BG_ACTIVE`, bo `MD`; luôn có tooltip (kèm phím tắt). |
+| Nút chữ | `button(ui, text, icon, Variant, large)` | Cao `CONTROL_MD` (lớn: `CONTROL_LG`), bo `BASE`, đệm ngang `LG`, chữ SemiBold. `Primary` nền accent + chữ `ON_ACCENT` (một nút chính mỗi hộp thoại); `Secondary` nền thẻ + viền; `Ghost` trong suốt tới khi hover; `Danger` viền đỏ, hover nền đỏ (hành động phá huỷ: "Không lưu"). Tắt: nền thẻ, chữ `TEXT_DISABLED`. Focus: vòng accent bo `RING`. |
+| Nút icon | `icons::button(ui, icon, color, size, tooltip)` | Vuông, không viền; hover `BG_HOVER`, nhấn `BG_ACTIVE`, bo `radius::fit(size)` (6 dưới 24px, còn lại 8); luôn có tooltip (kèm phím tắt). |
 | Dropdown | `dropdown(...)` | Nút không viền: icon, nhãn, chi tiết mờ, chevron; dùng với `egui::Popup::menu`. |
-| Toolbar | `toolbar(ui, ...)`, `toolbar_divider(ui)` | Dải nổi chứa nút icon (Run/Debug/Stop, thanh debug): nền panel, viền, bo `LG`. |
-| Dòng danh sách | `list_row(ui, id, selected, ...)` | Toàn chiều rộng; hover/chọn đổi nền; bo `SM`. Breakpoint, call stack, Problems, cây thư mục, Quick open. |
+| Menu | `menu_items(ui)`, `menu_caption(ui, text)` | Gọi đầu mỗi menu / context menu: mục có padding `space::MD`, chữ cách mép khung 12 (= `WRAP`); nhãn nhóm thẳng hàng với chữ của mục. |
+| Toolbar | `toolbar(ui, ...)`, `toolbar_divider(ui)` | Dải nổi chứa nút icon (Run/Debug/Stop, thanh debug): nền panel, viền, bo `WRAP` ôm nút bo `BASE`. |
+| Dòng danh sách | `list_row(ui, id, selected, ...)` | Toàn chiều rộng; hover/chọn đổi nền; bo `BASE`. Breakpoint, call stack, Problems, cây thư mục, Quick open. |
 | Thanh chọn | `selection_bar(ui, rect)` | Vạch accent 2px bên trái mục đang chọn (thanh hoạt động, popup danh sách). |
-| Thẻ | `card_frame(selected, hovered)` | Cấu hình chạy: nền thẻ, bo `LG`; được chọn: viền accent + nền `ACCENT_SUBTLE`. |
+| Thẻ | `card_frame(selected, hovered)` | Cấu hình chạy: nền thẻ, bo `BASE`; được chọn: viền accent + nền `ACCENT_SUBTLE`. |
 | Tab khung | `panel_tab(ui, label, selected, count)` | Chữ hoa `FS_CAPS`, gạch chân accent 2px khi chọn, badge đếm; cả chiều cao header là vùng bấm. |
 | Mục status bar | `status_item(ui, icon, text, fg, tooltip)` | Icon `SM` + chữ `FS_SMALL`; khi debug cả thanh đổi nền accent, chữ `ON_ACCENT`. |
 | Chỉ báo | `status_dot`, `count_badge` | Chấm trạng thái 7px; badge số bo tròn hẳn. |
-| Phím tắt | `kbd(ui, key)`, `shortcut(ui, "Ctrl+Shift+F")` | Nắp phím mono, bo `SM`, viền dưới đậm. |
+| Phím tắt | `kbd(ui, key)`, `shortcut(ui, "Ctrl+Shift+F")` | Nắp phím mono, bo `SMALL`, viền dưới đậm. |
 | Icon file | `file_icon(ui, lang)`, `paint_file_icon`, `folder_icon` | Ô 16pt, xem mục Icon. |
-| Bề mặt nổi | `floating_frame()` | Toast, menu: nền thẻ, viền mạnh, bo `LG`, bóng `POPUP`. |
+| Bề mặt nổi | `floating_frame()` | Toast: nền thẻ, viền mạnh, bo `BASE`, bóng `POPUP`. Menu của egui bo `WRAP` (xem Menu). |
 | Empty state | `empty_state(ui, icon, text, add)` | Icon `XL` màu `TEXT_DISABLED`, một dòng chữ mờ, một nút hành động. |
 | Chữ | `section`, `hint`, `panel_title`, `mono`, `theme::caps`, `theme::strong` | Tiêu đề mục, gợi ý, tiêu đề khung, chữ mono. |
 

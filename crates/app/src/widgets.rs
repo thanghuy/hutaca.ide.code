@@ -108,9 +108,14 @@ pub fn button(ui: &mut Ui, text: &str, icon: Option<Icon>, variant: Variant, lar
     };
     let (fill, fg) = if enabled { (fill, fg) } else { (theme::BG_CARD, theme::TEXT_DISABLED) };
     let painter = ui.painter();
-    painter.rect(rect, radius::MD, fill, stroke, egui::StrokeKind::Inside);
+    painter.rect(rect, radius::BASE, fill, stroke, egui::StrokeKind::Inside);
     if r.has_focus() {
-        painter.rect_stroke(rect.expand(2.0), radius::LG, Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+        painter.rect_stroke(
+            rect.expand(radius::RING_GAP),
+            radius::RING,
+            Stroke::new(1.0, theme::ACCENT),
+            egui::StrokeKind::Inside,
+        );
     }
     let content_w = icon_w + galley.size().x;
     let mut x = rect.center().x - content_w / 2.0;
@@ -143,7 +148,7 @@ pub fn dropdown(
     let (rect, r) = ui.allocate_exact_size(vec2(w, size::CONTROL_MD + 2.0), Sense::click());
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&r));
     if r.hovered() || open {
-        painter.rect_filled(rect, radius::MD, if open { theme::BG_ACTIVE } else { theme::BG_HOVER });
+        painter.rect_filled(rect, radius::BASE, if open { theme::BG_ACTIVE } else { theme::BG_HOVER });
     }
     let mut x = rect.left() + space::MD;
     if let Some(icon) = icon {
@@ -167,13 +172,30 @@ pub fn dropdown(
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// Spacing for the items of a menu or context menu. egui pads menu buttons
+/// by 2px; items get the row padding instead, so text sits `WRAP` (the
+/// menu's `WRAP_GAP` plus the item's `space::MD`) from the menu's edge,
+/// and each hover fill is a `BASE` shape inside the `WRAP` frame.
+pub fn menu_items(ui: &mut Ui) {
+    ui.spacing_mut().button_padding = vec2(space::MD, space::XS);
+}
+
+/// A group caption inside a menu, aligned with the items' text.
+pub fn menu_caption(ui: &mut Ui, text: &str) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(space::MD);
+        ui.label(theme::caps(text));
+    });
+}
+
 /// A group of icon buttons on a raised strip: the run and debug toolbars.
 pub fn toolbar<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     Frame::new()
         .fill(theme::BG_PANEL)
-        .corner_radius(radius::LG)
+        .corner_radius(radius::WRAP)
         .stroke(Stroke::new(1.0, theme::BORDER))
-        .inner_margin(Margin::same(3))
+        .inner_margin(Margin::same(radius::WRAP_GAP as i8))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = space::XXS;
@@ -192,7 +214,7 @@ pub fn toolbar_divider(ui: &mut Ui) {
 
 // ----- Lists ------------------------------------------------------------------------
 
-/// A full-width list row: hover and selected backgrounds, radius `SM`.
+/// A full-width list row: hover and selected backgrounds, radius `BASE`.
 pub fn list_row(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
@@ -208,7 +230,7 @@ pub fn list_row(
         } else {
             Color32::TRANSPARENT
         };
-        Frame::new().fill(fill).corner_radius(radius::SM + 1).inner_margin(theme::margin(space::SM, 3.0)).show(
+        Frame::new().fill(fill).corner_radius(radius::BASE).inner_margin(theme::margin(space::SM, 3.0)).show(
             ui,
             |ui| {
                 ui.set_width(ui.available_width());
@@ -224,7 +246,7 @@ pub fn list_row(
 
 /// The accent bar on the left of the selected item (activity bar, lists, toasts).
 pub fn selection_bar(ui: &Ui, rect: Rect) {
-    ui.painter().rect_filled(rect, CornerRadius::same(radius::XS), theme::ACCENT);
+    ui.painter().rect_filled(rect, CornerRadius::same(radius::FULL), theme::ACCENT);
 }
 
 // ----- Indicators -------------------------------------------------------------------
@@ -253,7 +275,7 @@ pub fn kbd(ui: &mut Ui, key: &str) {
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     ui.painter().rect(
         rect,
-        radius::SM,
+        radius::SMALL,
         theme::BG_CARD,
         Stroke::new(1.0, theme::BORDER_STRONG),
         egui::StrokeKind::Inside,
@@ -337,7 +359,7 @@ pub fn status_item(ui: &mut Ui, icon: Option<Icon>, text: &str, fg: Color32, too
     let (rect, r) =
         ui.allocate_exact_size(vec2(icon_w + gap + text_w + 2.0 * space::SM, size::STATUS_BAR - 4.0), Sense::click());
     if r.hovered() {
-        ui.painter().rect_filled(rect, radius::SM, Color32::from_white_alpha(14));
+        ui.painter().rect_filled(rect, radius::SMALL, Color32::from_white_alpha(14));
     }
     let mut x = rect.left() + space::SM;
     if let Some(icon) = icon {
@@ -398,7 +420,7 @@ pub fn floating_frame() -> Frame {
     Frame::new()
         .fill(theme::BG_CARD)
         .stroke(Stroke::new(1.0, theme::BORDER_STRONG))
-        .corner_radius(radius::LG)
+        .corner_radius(radius::BASE)
         .shadow(theme::elevation::POPUP)
 }
 
@@ -412,7 +434,7 @@ pub fn card_frame(selected: bool, hovered: bool) -> Frame {
     Frame::new()
         .fill(fill)
         .stroke(Stroke::new(1.0, if selected { theme::ACCENT } else { theme::BORDER }))
-        .corner_radius(radius::LG)
+        .corner_radius(radius::BASE)
         .inner_margin(Margin { left: space::LG as i8, right: space::SM as i8, top: 8, bottom: 8 })
 }
 

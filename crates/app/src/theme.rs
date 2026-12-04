@@ -136,15 +136,31 @@ pub mod space {
     pub const XXXL: f32 = 32.0;
 }
 
-/// Corner radii. Small things get small radii: a key cap is `SM`, a button
-/// `MD`, a card `LG`, a dialog `XL`.
+/// Corner radii. One radius, 8px, for everything: buttons, fields, list
+/// rows, cards, toasts, dialogs. Three derived values keep the curves one
+/// family where 8 alone would look wrong:
+///
+/// - `SMALL`: shapes under 24px tall. 8 on an 18px key cap is nearly a pill;
+///   6 keeps the curve-to-height ratio of 8 on a 26px button.
+/// - `RING`: a focus ring drawn 2px outside an 8px shape.
+/// - `WRAP`: a frame that hugs 8px children with a `space::XS` gap (the run
+///   toolbar, menus). Inner and outer curves then share a centre.
 pub mod radius {
-    pub const XS: u8 = 2;
-    pub const SM: u8 = 4;
-    pub const MD: u8 = 6;
-    pub const LG: u8 = 8;
-    pub const XL: u8 = 10;
+    pub const BASE: u8 = 8;
+    pub const SMALL: u8 = 6;
+    /// The gap a focus ring keeps around its shape.
+    pub const RING_GAP: f32 = 2.0;
+    pub const RING: u8 = BASE + RING_GAP as u8;
+    /// The padding of a frame that wraps 8px children.
+    pub const WRAP_GAP: f32 = super::space::XS;
+    pub const WRAP: u8 = BASE + WRAP_GAP as u8;
+    /// Pills: count badges, the selection bar.
     pub const FULL: u8 = 255;
+
+    /// The radius for a shape of this height: `SMALL` under 24px, else `BASE`.
+    pub fn fit(height: f32) -> u8 {
+        if height < 24.0 { SMALL } else { BASE }
+    }
 }
 
 /// Heights and fixed widths of controls and of the window's regions.
@@ -350,8 +366,8 @@ pub fn apply(ctx: &egui::Context) {
     visuals.extreme_bg_color = BG_INPUT;
     visuals.faint_bg_color = BG_CARD;
     visuals.window_stroke = Stroke::new(1.0, BORDER_STRONG);
-    visuals.window_corner_radius = corner(radius::XL);
-    visuals.menu_corner_radius = corner(radius::LG);
+    visuals.window_corner_radius = corner(radius::BASE);
+    visuals.menu_corner_radius = corner(radius::WRAP);
     visuals.window_shadow = elevation::DIALOG;
     visuals.popup_shadow = elevation::POPUP;
     visuals.hyperlink_color = INFO;
@@ -383,7 +399,7 @@ pub fn apply(ctx: &egui::Context) {
     w.open.weak_bg_fill = BG_HOVER;
     w.open.bg_stroke = Stroke::new(1.0, BORDER_STRONG);
     for wv in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open, &mut w.noninteractive] {
-        wv.corner_radius = corner(radius::MD);
+        wv.corner_radius = corner(radius::BASE);
         // Buttons don't grow under the pointer.
         wv.expansion = 0.0;
     }
@@ -400,7 +416,7 @@ pub fn apply(ctx: &egui::Context) {
         style.spacing.item_spacing = egui::vec2(space::MD, space::XS);
         style.spacing.button_padding = egui::vec2(10.0, space::XS);
         style.spacing.interact_size = egui::vec2(size::CONTROL_MD - 2.0, size::CONTROL_MD - 2.0);
-        style.spacing.menu_margin = Margin::same(space::SM as i8);
+        style.spacing.menu_margin = Margin::same(radius::WRAP_GAP as i8);
         style.spacing.window_margin = Margin::same(14);
         style.spacing.indent = size::TREE_INDENT;
         style.spacing.scroll = egui::style::ScrollStyle {
@@ -459,5 +475,19 @@ mod tests {
         for s in [space::XS, space::MD, space::LG, space::XL, space::XXL, space::XXXL] {
             assert_eq!(s % 4.0, 0.0, "{s}");
         }
+    }
+
+    #[test]
+    fn radii_are_one_family() {
+        assert_eq!(radius::BASE, 8);
+        // A small shape keeps the curve-to-height ratio of BASE on a button.
+        let ratio = f32::from(radius::BASE) / size::CONTROL_MD;
+        for h in [size::CONTROL_XS, 20.0] {
+            assert!((f32::from(radius::SMALL) - ratio * h).abs() <= 1.0, "{h}");
+        }
+        // Concentric: the outer curve is the inner one plus the gap.
+        assert_eq!(f32::from(radius::RING), f32::from(radius::BASE) + radius::RING_GAP);
+        assert_eq!(f32::from(radius::WRAP), f32::from(radius::BASE) + radius::WRAP_GAP);
+        assert_eq!(radius::WRAP_GAP % 4.0, 0.0);
     }
 }

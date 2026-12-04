@@ -414,6 +414,7 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
     }
 
     response.context_menu(|ui| {
+        crate::widgets::menu_items(ui);
         if ui.button(labels.0).clicked() {
             out.action = Some(EditorAction::ShowCallers);
             ui.close();

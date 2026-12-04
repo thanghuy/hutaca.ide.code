@@ -265,6 +265,7 @@ pub fn show(ui: &mut Ui, tab: &mut TermTab, request_focus: bool) -> TermOutput {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
     }
     resp.context_menu(|ui| {
+        crate::widgets::menu_items(ui);
         ui.set_min_width(150.0);
         let has_sel = tab.selection.is_some_and(|(a, b)| a != b);
         let copy_label = if mac { "Copy  ⌘C" } else { "Copy  Ctrl+Shift+C" };
@@ -407,7 +408,7 @@ pub fn show(ui: &mut Ui, tab: &mut TermTab, request_focus: bool) -> TermOutput {
                 pos2(rect.right() - galley.size().x - 22.0, rect.top() + 6.0),
                 galley.size() + vec2(14.0, 6.0),
             );
-            painter.rect_filled(r, theme::radius::SM + 1, theme::BG_CARD);
+            painter.rect_filled(r, theme::radius::SMALL, theme::BG_CARD);
             painter.galley(r.min + vec2(7.0, 3.0), galley, theme::TEXT);
         }
     });
@@ -420,7 +421,7 @@ pub fn show(ui: &mut Ui, tab: &mut TermTab, request_focus: bool) -> TermOutput {
         let r = Rect::from_min_size(pos2(rect.center().x - size.x / 2.0, rect.bottom() - size.y - 10.0), size);
         painter.rect(
             r,
-            theme::radius::LG,
+            theme::radius::BASE,
             theme::BG_CARD,
             Stroke::new(1.0, theme::BORDER_STRONG),
             egui::StrokeKind::Inside,

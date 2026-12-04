@@ -492,10 +492,15 @@ pub fn button(ui: &mut Ui, icon: Icon, color: Color32, size: f32, tooltip: &str)
         let enabled = ui.is_enabled();
         if enabled && response.hovered() {
             let fill = if response.is_pointer_button_down_on() { theme::BG_ACTIVE } else { theme::BG_HOVER };
-            ui.painter().rect_filled(rect, radius::MD, fill);
+            ui.painter().rect_filled(rect, radius::fit(size), fill);
         }
         if response.has_focus() {
-            ui.painter().rect_stroke(rect, radius::MD, egui::Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(
+                rect,
+                radius::fit(size),
+                egui::Stroke::new(1.0, theme::ACCENT),
+                egui::StrokeKind::Inside,
+            );
         }
         let color = if enabled { color } else { theme::TEXT_DISABLED };
         paint_sized(ui.painter(), icon, rect.center(), icon_size::for_button(size), color);

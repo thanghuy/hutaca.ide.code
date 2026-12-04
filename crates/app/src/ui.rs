@@ -175,7 +175,7 @@ impl HutacaApp {
                     ui.spacing_mut().item_spacing.x = space::MD;
                     // Logo: the brand mark, as on the app icon.
                     let (rect, _) = ui.allocate_exact_size(vec2(icon_size::XL, icon_size::XL), Sense::hover());
-                    ui.painter().rect_filled(rect, radius::MD, theme::ACCENT);
+                    ui.painter().rect_filled(rect, radius::BASE, theme::ACCENT);
                     ui.painter().text(
                         rect.center(),
                         Align2::CENTER_CENTER,
@@ -190,6 +190,7 @@ impl HutacaApp {
                     let ws = dropdown(ui, Some(Icon::Folder), &self.workspace_name(), None, theme::TEXT_WEAK, 0.0);
                     let ws = ws.on_hover_text(self.l("Folder, language, settings", "Thư mục, ngôn ngữ, cài đặt"));
                     egui::Popup::menu(&ws).width(300.0).show(|ui| {
+                        widgets::menu_items(ui);
                         if ui.button(self.l("Open folder…  (Ctrl+O)", "Mở thư mục…  (Ctrl+O)")).clicked() {
                             a.push(Action::OpenFolderDialog);
                             ui.close();
@@ -216,7 +217,7 @@ impl HutacaApp {
                             ui.close();
                         }
                         ui.separator();
-                        ui.label(theme::caps(self.l("Language", "Ngôn ngữ")));
+                        widgets::menu_caption(ui, self.l("Language", "Ngôn ngữ"));
                         if ui.selectable_label(self.lang == Lang::Vi, "Tiếng Việt").clicked() {
                             a.push(Action::SetLang(Lang::Vi));
                             ui.close();
@@ -253,6 +254,7 @@ impl HutacaApp {
             let menu = dropdown(ui, icon, &name, kind.as_deref(), icon_color, 170.0)
                 .on_hover_text(self.l("Choose what Run and Debug start", "Chọn cấu hình để Run/Debug"));
             egui::Popup::menu(&menu).width(menu.rect.width().max(220.0)).show(|ui| {
+                widgets::menu_items(ui);
                 for (i, c) in self.configs.iter().enumerate() {
                     let mut job = egui::text::LayoutJob::default();
                     job.append(
@@ -709,7 +711,12 @@ impl HutacaApp {
             let color = if case { theme::ACCENT } else { theme::TEXT_WEAK };
             let r = icons::button(ui, Icon::CaseSensitive, color, size::CONTROL_MD, case_tip);
             if case {
-                ui.painter().rect_stroke(r.rect, radius::MD, Stroke::new(1.0, theme::ACCENT), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(
+                    r.rect,
+                    radius::BASE,
+                    Stroke::new(1.0, theme::ACCENT),
+                    egui::StrokeKind::Inside,
+                );
             }
             if r.clicked() {
                 self.search.case_sensitive = !case;
@@ -998,9 +1005,9 @@ impl HutacaApp {
         let over_close = r.hovered() && pointer.is_some_and(|p| close_rect.contains(p));
         let painter = ui.painter();
         if active {
-            painter.rect_filled(rect, radius::MD, theme::BG_ACTIVE);
+            painter.rect_filled(rect, radius::BASE, theme::BG_ACTIVE);
         } else if r.hovered() {
-            painter.rect_filled(rect, radius::MD, theme::BG_HOVER);
+            painter.rect_filled(rect, radius::BASE, theme::BG_HOVER);
         }
         icons::paint_sized(
             painter,
@@ -1012,7 +1019,7 @@ impl HutacaApp {
         painter.galley(egui::pos2(rect.left() + 25.0, rect.center().y - galley.size().y / 2.0), galley, theme::TEXT);
         if r.hovered() || active {
             if over_close {
-                painter.rect_filled(close_rect, radius::SM, theme::BG_CARD_HOVER);
+                painter.rect_filled(close_rect, radius::SMALL, theme::BG_CARD_HOVER);
             }
             icons::paint_sized(painter, Icon::Close, close_rect.center(), icon_size::SM, theme::TEXT_WEAK);
         }
@@ -1244,7 +1251,7 @@ impl HutacaApp {
                 if case {
                     ui.painter().rect_stroke(
                         r.rect,
-                        radius::MD,
+                        radius::BASE,
                         Stroke::new(1.0, theme::ACCENT),
                         egui::StrokeKind::Inside,
                     );
@@ -1304,7 +1311,7 @@ impl HutacaApp {
                             );
                             let over_close = r.hover_pos().is_some_and(|p| close.contains(p));
                             if over_close {
-                                painter.rect_filled(close, radius::SM, theme::BG_CARD_HOVER);
+                                painter.rect_filled(close, radius::SMALL, theme::BG_CARD_HOVER);
                             }
                             // An unsaved file shows a dot where the close button goes.
                             if d.is_dirty() && !over_close {
@@ -1549,7 +1556,7 @@ impl HutacaApp {
                             .scope_builder(UiBuilder::new().id_salt(("site", i)).sense(Sense::click()), |ui| {
                                 let frame = Frame::new()
                                     .fill(if selected { theme::BG_ACTIVE } else { Color32::TRANSPARENT })
-                                    .corner_radius(radius::MD)
+                                    .corner_radius(radius::BASE)
                                     .inner_margin(Margin { left: 10, right: 8, top: 5, bottom: 5 })
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
