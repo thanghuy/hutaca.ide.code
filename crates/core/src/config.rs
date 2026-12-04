@@ -313,7 +313,8 @@ mod tests {
     fn readme_example_parses() {
         let readme = include_str!("../../../README.md");
         // The block starts on the line after the fence (the checkout may use \r\n).
-        let fence = readme.find("```toml").expect("toml block");
+        let section = readme.find("## Cấu hình `.hutaca/launch.toml`").expect("launch.toml section");
+        let fence = section + readme[section..].find("```toml").expect("toml block");
         let start = fence + readme[fence..].find('\n').unwrap() + 1;
         let block = &readme[start..start + readme[start..].find("```").unwrap()];
         let dir = tempfile::tempdir().unwrap();

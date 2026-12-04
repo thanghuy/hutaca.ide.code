@@ -12,8 +12,8 @@ use hutaca_core::lang::Family;
 use hutaca_core::workspace::{TreeNode, breadcrumb};
 use hutaca_core::{ConfigKind, Severity};
 
-use crate::app::{Action, Activity, BottomTab, HutacaApp, Lang, ListKind, VarNode};
-use crate::editor::{self, EditorAction, EditorState};
+use crate::app::{Action, Activity, BottomTab, HutacaApp, Lang, ListKind, PromptKind, VarNode};
+use crate::editor::{self, Conflict, EditorAction, EditorState};
 use crate::icons::{self, Icon};
 use crate::termview;
 use crate::theme;
@@ -160,13 +160,19 @@ impl HutacaApp {
             self.confirm_quit = true;
         }
         self.on_focus_change(ctx.input(|i| i.focused));
+        if !self.docs.is_empty() {
+            // Wake up now and then to notice files changed outside (see check_disk).
+            ctx.request_repaint_after(crate::app::DISK_CHECK_EVERY);
+        }
         self.poll();
         self.shortcuts(&ctx);
         self.titlebar(ui);
         self.status_bar(ui);
         self.activity_bar(ui);
         self.sidebar(ui);
-        self.bottom_panel(ui);
+        if self.panel_open {
+            self.bottom_panel(ui);
+        }
         self.central(ui);
         self.popups(&ctx);
         self.toast_view(&ctx);
@@ -176,7 +182,13 @@ impl HutacaApp {
     // ----- Keyboard -----------------------------------------------------------
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        let popup_open = self.list.is_some() || self.quick_open.is_some() || self.confirm_close.is_some();
+        let popup_open = self.list.is_some()
+            || self.quick_open.is_some()
+            || self.palette.is_some()
+            || self.confirm_close.is_some()
+            || self.prompt.is_some()
+            || self.confirm_delete.is_some()
+            || self.goto_line.is_some();
         // A focused terminal keeps Ctrl+letter keys (Ctrl+W, Ctrl+P, Ctrl+F are
         // the shell's), F3 and Esc. On a Mac the app's shortcuts use Cmd instead.
         let in_term = self.terminal_focused && self.bottom_tab == BottomTab::Terminal;
@@ -191,10 +203,16 @@ impl HutacaApp {
                 }
             }
             let shortcut = |m: Modifiers, k: Key| KeyboardShortcut::new(m, k);
+            // Alt+letter also arrives as typed text on X11 ("F"), and on a Mac as
+            // a symbol ("Ï"): the editor must not get it.
+            let drop_typed = |i: &mut egui::InputState| i.events.retain(|e| !matches!(e, egui::Event::Text(_)));
             if i.consume_shortcut(&shortcut(Modifiers::CTRL, Key::F12))
                 || i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::F12))
-                || i.consume_shortcut(&shortcut(Modifiers::ALT | Modifiers::SHIFT, Key::H))
             {
+                a.push(Action::ShowCallers);
+            }
+            if i.consume_shortcut(&shortcut(Modifiers::ALT | Modifiers::SHIFT, Key::H)) {
+                drop_typed(i);
                 a.push(Action::ShowCallers);
             }
             if i.consume_key(Modifiers::NONE, Key::F12) {
@@ -227,8 +245,56 @@ impl HutacaApp {
             if i.consume_key(Modifiers::NONE, Key::F11) {
                 a.push(Action::StepInto);
             }
+            // Format: Shift+Alt+F (Ctrl+Shift+I on Linux too, as in VS Code).
+            if !in_term && i.consume_shortcut(&shortcut(Modifiers::ALT | Modifiers::SHIFT, Key::F)) {
+                drop_typed(i);
+                a.push(Action::FormatDocument);
+            }
+            if !in_term
+                && cfg!(target_os = "linux")
+                && i.consume_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::I))
+            {
+                a.push(Action::FormatDocument);
+            }
+            // Before Ctrl+P / Ctrl+G, which also match with Shift held.
+            if (app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::P)))
+                || i.consume_key(Modifiers::NONE, Key::F1)
+            {
+                a.push(Action::CommandPalette);
+            }
+            for (key, activity) in [(Key::E, Activity::Explorer), (Key::D, Activity::Run), (Key::G, Activity::Git)] {
+                if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, key)) {
+                    a.push(Action::ShowActivity(activity));
+                }
+            }
+            if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::B)) {
+                a.push(Action::ToggleSidebar);
+            }
+            if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::J)) {
+                a.push(Action::TogglePanel);
+            }
+            // Tabs: Ctrl+Tab on every platform, as in VS Code; the Shift ones first.
+            if app_keys
+                && (i.consume_shortcut(&shortcut(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab))
+                    || i.consume_shortcut(&shortcut(Modifiers::CTRL, Key::PageUp)))
+            {
+                a.push(Action::PreviousTab);
+            }
+            if app_keys
+                && (i.consume_shortcut(&shortcut(Modifiers::CTRL, Key::Tab))
+                    || i.consume_shortcut(&shortcut(Modifiers::CTRL, Key::PageDown)))
+            {
+                a.push(Action::NextTab);
+            }
+            // Before Ctrl+S, which also matches with Alt held.
+            if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::ALT, Key::S)) {
+                a.push(Action::SaveAll);
+            }
             if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::S)) {
                 a.push(Action::SaveActive);
+            }
+            if !in_term && self.active.is_some() && i.consume_shortcut(&shortcut(Modifiers::CTRL, Key::G)) {
+                a.push(Action::GoToLine);
             }
             if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::P)) {
                 a.push(Action::QuickOpen);
@@ -243,6 +309,16 @@ impl HutacaApp {
                 self.activity = Activity::Search;
                 self.sidebar_open = true;
                 self.focus_search = true;
+            }
+            // Replace: Ctrl+H (⌘⌥F on a Mac, where ⌘H hides the app), before
+            // Ctrl+F, which also matches with Alt held.
+            let replace = if cfg!(target_os = "macos") {
+                shortcut(Modifiers::COMMAND | Modifiers::ALT, Key::F)
+            } else {
+                shortcut(Modifiers::CTRL, Key::H)
+            };
+            if app_keys && i.consume_shortcut(&replace) {
+                a.push(Action::FindReplace);
             }
             // After Ctrl+Shift+F: a shortcut without Shift also matches with it.
             if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::F)) {
@@ -263,7 +339,11 @@ impl HutacaApp {
             if popup_open && i.consume_key(Modifiers::NONE, Key::Escape) {
                 self.list = None;
                 self.quick_open = None;
+                self.palette = None;
                 self.confirm_close = None;
+                self.prompt = None;
+                self.confirm_delete = None;
+                self.goto_line = None;
             } else if self.find.open && !in_term && i.consume_key(Modifiers::NONE, Key::Escape) {
                 a.push(Action::CloseFind);
             }
@@ -611,6 +691,17 @@ impl HutacaApp {
                             {
                                 a.push(Action::Reload);
                             }
+                            if self.activity == Activity::Explorer
+                                && let Some(dir) = self.new_item_folder()
+                            {
+                                let tips = (self.l("New folder…", "Thư mục mới…"), self.l("New file…", "File mới…"));
+                                if icons::button(ui, Icon::NewFolder, theme::TEXT_WEAK, 24.0, tips.0).clicked() {
+                                    a.push(Action::NewFolder(dir.clone()));
+                                }
+                                if icons::button(ui, Icon::NewFile, theme::TEXT_WEAK, 24.0, tips.1).clicked() {
+                                    a.push(Action::NewFile(dir));
+                                }
+                            }
                         });
                     },
                 );
@@ -848,14 +939,27 @@ impl HutacaApp {
         };
         let active = self.active_doc().map(|d| d.path.clone());
         let mut toggled = Vec::new();
+        let menu = FileMenu { lang: self.lang, root: &tree.path };
         for child in &tree.children {
-            tree_node(ui, child, 0, &self.expanded, &mut toggled, active.as_deref(), a);
+            tree_node(ui, child, 0, &self.expanded, &mut toggled, active.as_deref(), &menu, a);
         }
+        // The space under the tree: new file / folder at the top level.
+        let rest = vec2(ui.available_width(), ui.available_height().max(48.0));
+        let (_, blank) = ui.allocate_exact_size(rest, Sense::click());
+        blank.context_menu(|ui| file_menu(ui, &menu, &tree.path, true, a));
         for p in toggled {
             if !self.expanded.remove(&p) {
                 self.expanded.insert(p);
             }
         }
+    }
+
+    /// Where the Explorer's New file / New folder buttons create: the active
+    /// file's folder (the Explorer highlights that file), else the workspace.
+    fn new_item_folder(&self) -> Option<std::path::PathBuf> {
+        let root = self.root.as_ref()?;
+        let dir = self.active_doc().and_then(|d| d.path.parent()).filter(|d| d.starts_with(root));
+        Some(dir.unwrap_or(root).to_path_buf())
     }
 
     fn search_view(&mut self, ui: &mut Ui, a: &mut Vec<Action>) {
@@ -997,19 +1101,38 @@ impl HutacaApp {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         let Some(d) = self.active_doc() else { return };
+                        if let Some(tool) = self.formatting.get(&d.path) {
+                            item(ui, format!("⟳ {} {tool}…", self.l("Formatting with", "Đang format bằng")), "");
+                        }
                         let family = d.lang.family();
                         let lang = d.lang.name();
                         let (line, col) = (d.cursor.0 + 1, d.cursor.1 + 1);
+                        let indent = if d.indent.starts_with('\t') {
+                            self.l("Tabs", "Tab").to_string()
+                        } else {
+                            format!("{}: {}", self.l("Spaces", "Dấu cách"), d.indent.len())
+                        };
                         if let Some((text, ok)) = self.lsp_label(family) {
                             let mark = if ok { "✓" } else { "○" };
                             item(ui, format!("{mark} {text}"), self.l("Language server", "Language server"));
                         }
+                        let format_tip = match self.settings.format.on_save {
+                            true => self.l("Format on save: on. Click to turn off", "Format khi lưu: bật. Bấm để tắt"),
+                            false => self.l("Format on save: off. Click to turn on", "Format khi lưu: tắt. Bấm để bật"),
+                        };
+                        let format_mark = if self.settings.format.on_save { "{ } ✓" } else { "{ }" };
+                        if hutaca_core::format::Kind::of(d.lang).is_some()
+                            && self.root.is_some()
+                            && item(ui, format_mark.into(), format_tip).clicked()
+                        {
+                            a.push(Action::ToggleFormatOnSave);
+                        }
                         item(ui, lang.to_string(), "");
                         item(ui, "UTF-8".into(), "");
-                        if item(ui, format!("{} {line}, {} {col}", self.l("Ln", "Dòng"), self.l("Col", "Cột")), "")
-                            .clicked()
-                        {
-                            a.push(Action::QuickOpen);
+                        item(ui, indent, self.l("Indentation (from the file)", "Thụt lề (đoán từ file)"));
+                        let position = format!("{} {line}, {} {col}", self.l("Ln", "Dòng"), self.l("Col", "Cột"));
+                        if item(ui, position, self.l("Go to line   Ctrl+G", "Đi tới dòng   Ctrl+G")).clicked() {
+                            a.push(Action::GoToLine);
                         }
                     });
                 });
@@ -1291,6 +1414,9 @@ impl HutacaApp {
                     });
                 }
                 let Some(i) = self.active else { return };
+                if let Some(conflict) = self.docs[i].conflict {
+                    self.conflict_banner(ui, i, conflict, &mut a);
+                }
                 if self.find.open {
                     self.refresh_find();
                     self.find_bar(ui, &mut a);
@@ -1347,8 +1473,21 @@ impl HutacaApp {
             self.l("Next   Enter", "Kết quả sau   Enter").to_string(),
             self.l("Close   Esc", "Đóng   Esc").to_string(),
         );
-        Frame::new().inner_margin(Margin { left: 28, right: 12, top: 0, bottom: 6 }).show(ui, |ui| {
+        let replace_tip = if cfg!(target_os = "macos") { "⌘⌥F" } else { "Ctrl+H" };
+        let replace_texts = (
+            format!("{}   {replace_tip}", self.l("Toggle replace", "Bật/tắt thay thế")),
+            self.l("Replace", "Thay bằng").to_string(),
+            self.l("Replace", "Thay").to_string(),
+            self.l("Replace all", "Thay tất cả").to_string(),
+            self.l("Replace this match, then go to the next   Enter", "Thay chỗ này rồi sang chỗ sau   Enter")
+                .to_string(),
+        );
+        Frame::new().inner_margin(Margin { left: 6, right: 12, top: 0, bottom: 6 }).show(ui, |ui| {
             ui.horizontal(|ui| {
+                let toggle = if self.find.replace_open { Icon::Chevron } else { Icon::ChevronRight };
+                if icons::button(ui, toggle, theme::TEXT_WEAK, 22.0, &replace_texts.0).clicked() {
+                    self.find.replace_open = !self.find.replace_open;
+                }
                 let field = ui.add(
                     TextEdit::singleline(&mut self.find.query)
                         .id(Id::unique("hutaca-find-field"))
@@ -1358,6 +1497,13 @@ impl HutacaApp {
                 );
                 if std::mem::take(&mut self.find.focus) {
                     field.request_focus();
+                    // The word put in from the cursor is selected: typing replaces it.
+                    if let Some(mut st) = TextEdit::load_state(ui.ctx(), field.id) {
+                        let end = egui::text::CCursor::new(self.find.query.chars().count());
+                        let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), end);
+                        st.cursor.set_char_range(Some(all));
+                        st.store(ui.ctx(), field.id);
+                    }
                 }
                 // Enter takes the focus from a single-line field; give it back.
                 if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -1383,7 +1529,77 @@ impl HutacaApp {
                     a.push(Action::CloseFind);
                 }
             });
+            if self.find.replace_open {
+                ui.horizontal(|ui| {
+                    ui.add_space(22.0 + ui.spacing().item_spacing.x);
+                    let field = ui.add(
+                        TextEdit::singleline(&mut self.find.replace)
+                            .id(Id::unique("hutaca-replace-field"))
+                            .hint_text(&replace_texts.1)
+                            .font(theme::code_font())
+                            .desired_width(280.0),
+                    );
+                    if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                        a.push(Action::ReplaceOne);
+                        field.request_focus();
+                    }
+                    let any = !self.find.matches.is_empty();
+                    let small = |t: &str| RichText::new(t).size(12.5);
+                    if ui
+                        .add_enabled(any, egui::Button::new(small(&replace_texts.2)))
+                        .on_hover_text(&replace_texts.4)
+                        .clicked()
+                    {
+                        a.push(Action::ReplaceOne);
+                    }
+                    if ui.add_enabled(any, egui::Button::new(small(&replace_texts.3))).clicked() {
+                        a.push(Action::ReplaceAll);
+                    }
+                });
+            }
         });
+    }
+
+    /// Above the editor when its file changed or went away on disk.
+    fn conflict_banner(&self, ui: &mut Ui, i: usize, conflict: Conflict, a: &mut Vec<Action>) {
+        let (text, buttons): (&str, &[(&str, Action)]) = match conflict {
+            Conflict::Changed => (
+                self.l(
+                    "This file changed on disk, and it has unsaved changes here.",
+                    "File đã đổi trên đĩa, trong khi ở đây có thay đổi chưa lưu.",
+                ),
+                &[
+                    (self.l("Reload (drop mine)", "Nạp lại (bỏ của tôi)"), Action::ReloadFromDisk(i)),
+                    (self.l("Overwrite (keep mine)", "Ghi đè (giữ của tôi)"), Action::OverwriteDisk(i)),
+                ],
+            ),
+            Conflict::Deleted => (
+                self.l(
+                    "This file was deleted on disk. Save to write it again.",
+                    "File đã bị xoá trên đĩa. Lưu để ghi lại.",
+                ),
+                &[(self.l("Close", "Đóng"), Action::ForceCloseTab(i))],
+            ),
+        };
+        Frame::new()
+            .fill(theme::YELLOW.gamma_multiply(0.14))
+            .stroke(Stroke::new(1.0, theme::YELLOW.gamma_multiply(0.5)))
+            .inner_margin(Margin { left: 12, right: 12, top: 5, bottom: 5 })
+            .outer_margin(Margin { left: 6, right: 6, top: 0, bottom: 6 })
+            .corner_radius(4)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("⚠").color(theme::YELLOW));
+                    ui.label(RichText::new(text).color(theme::TEXT).size(12.5));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        for (label, action) in buttons.iter().rev() {
+                            if ui.button(RichText::new(*label).size(12.5)).clicked() {
+                                a.push(action.clone());
+                            }
+                        }
+                    });
+                });
+            });
     }
 
     fn tabs(&self, ui: &mut Ui, a: &mut Vec<Action>) {
@@ -1447,13 +1663,35 @@ impl HutacaApp {
                             if r.middle_clicked() {
                                 a.push(Action::CloseTab(i));
                             }
-                            r.on_hover_text(rel(self, &d.path));
+                            r.on_hover_text(rel(self, &d.path)).context_menu(|ui| self.tab_menu(ui, i, &d.path, a));
                         }
                     });
                 });
         });
         let r = strip.response.rect;
         ui.painter().hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0, theme::BORDER));
+    }
+
+    fn tab_menu(&self, ui: &mut Ui, i: usize, path: &Path, a: &mut Vec<Action>) {
+        let close_key = if cfg!(target_os = "macos") { "⌘W" } else { "Ctrl+W" };
+        let items = [
+            (format!("{}   {close_key}", self.l("Close", "Đóng")), Action::CloseTab(i)),
+            (self.l("Close others", "Đóng các tab khác").to_string(), Action::CloseOthers(i)),
+            (self.l("Close to the right", "Đóng các tab bên phải").to_string(), Action::CloseToRight(i)),
+            (self.l("Close saved", "Đóng các tab đã lưu").to_string(), Action::CloseSaved),
+        ];
+        for (label, action) in items {
+            if ui.button(label).clicked() {
+                a.push(action);
+                ui.close();
+            }
+        }
+        ui.separator();
+        copy_path_items(ui, self.lang, self.root.as_deref(), path);
+        if ui.button(self.l("Reveal in Explorer", "Hiện trong Explorer")).clicked() {
+            a.push(Action::Reveal(path.to_path_buf()));
+            ui.close();
+        }
     }
 
     fn welcome(&self, ui: &mut Ui, a: &mut Vec<Action>) {
@@ -1511,8 +1749,12 @@ impl HutacaApp {
     fn popups(&mut self, ctx: &egui::Context) {
         self.list_popup(ctx);
         self.quick_open_popup(ctx);
+        self.palette_popup(ctx);
         self.confirm_popup(ctx);
         self.quit_popup(ctx);
+        self.prompt_popup(ctx);
+        self.delete_popup(ctx);
+        self.goto_line_popup(ctx);
     }
 
     fn quit_popup(&mut self, ctx: &egui::Context) {
@@ -1817,6 +2059,76 @@ impl HutacaApp {
         }
     }
 
+    /// Ctrl+Shift+P: every command, its shortcut beside it; type to filter.
+    fn palette_popup(&mut self, ctx: &egui::Context) {
+        let Some(query) = self.palette.as_ref().map(|p| p.query.clone()) else { return };
+        let matches = self.palette_matches(&query);
+        let Some(p) = &mut self.palette else { return };
+        let (mut pick, mut moved) = (None, false);
+        ctx.input_mut(|i| {
+            if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                p.selected = (p.selected + 1).min(matches.len().saturating_sub(1));
+                moved = true;
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                p.selected = p.selected.saturating_sub(1);
+                moved = true;
+            }
+            if i.consume_key(Modifiers::NONE, Key::Enter) {
+                pick = Some(p.selected);
+            }
+        });
+        let (hint, none) = match self.lang {
+            Lang::Vi => ("Gõ tên lệnh…", "Không có lệnh nào khớp"),
+            Lang::En => ("Type a command…", "No matching commands"),
+        };
+        let modal = egui::Modal::new(Id::unique("command-palette")).show(ctx, |ui| {
+            ui.set_width(620.0);
+            let r = ui.add(
+                TextEdit::singleline(&mut p.query)
+                    .hint_text(hint)
+                    .desired_width(f32::INFINITY)
+                    .margin(Margin::symmetric(10, 7))
+                    .font(egui::FontId::proportional(14.0)),
+            );
+            r.request_focus();
+            if r.changed() {
+                p.selected = 0;
+            }
+            ui.add_space(4.0);
+            if matches.is_empty() {
+                ui.label(RichText::new(none).color(theme::TEXT_FAINT));
+            }
+            ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (k, c) in matches.iter().enumerate() {
+                    let selected = k == p.selected;
+                    let resp = row(ui, ("palette", k), selected, |ui| {
+                        ui.add(Label::new(RichText::new(&c.label).color(theme::TEXT)).truncate().selectable(false));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add(
+                                Label::new(mono(&c.keys, theme::TEXT_FAINT).size(theme::FS_SMALL)).selectable(false),
+                            );
+                        });
+                    });
+                    if selected && moved {
+                        resp.scroll_to_me(None);
+                    }
+                    if resp.clicked() {
+                        pick = Some(k);
+                    }
+                }
+            });
+        });
+        let close = modal.should_close() || pick.is_some();
+        if let Some(c) = pick.and_then(|k| matches.into_iter().nth(k)) {
+            self.actions.push(c.action);
+        }
+        if close {
+            self.palette = None;
+        }
+    }
+
     fn confirm_popup(&mut self, ctx: &egui::Context) {
         let Some(i) = self.confirm_close else { return };
         let Some(name) = self.docs.get(i).map(|d| d.file_name()) else {
@@ -1864,6 +2176,161 @@ impl HutacaApp {
         }
     }
 
+    /// The name of a new file or folder, or a new name.
+    fn prompt_popup(&mut self, ctx: &egui::Context) {
+        let lang = self.lang;
+        let workspace = self.workspace_name();
+        let root = self.root.clone();
+        let Some(p) = &mut self.prompt else { return };
+        let (title, hint) = match p.kind {
+            PromptKind::NewFile => {
+                (tr(lang, "New file", "File mới"), tr(lang, "name.ts or folder/name.ts", "ten.ts hoặc thu-muc/ten.ts"))
+            }
+            PromptKind::NewFolder => (tr(lang, "New folder", "Thư mục mới"), tr(lang, "name or a/b", "tên hoặc a/b")),
+            PromptKind::Rename => (tr(lang, "Rename", "Đổi tên"), ""),
+        };
+        let place = match root.as_deref().map(|r| hutaca_core::workspace::display_path(r, &p.target)) {
+            Some(rel) if !rel.is_empty() => rel,
+            _ => workspace,
+        };
+        let place = match p.kind {
+            PromptKind::Rename => place,
+            _ => format!("{} {place}", tr(lang, "in", "trong")),
+        };
+        let ok = match p.kind {
+            PromptKind::Rename => tr(lang, "Rename", "Đổi tên"),
+            _ => tr(lang, "Create", "Tạo"),
+        };
+        let (mut submit, mut cancel) = (false, false);
+        let modal = egui::Modal::new(Id::unique("name-prompt")).show(ctx, |ui| {
+            ui.set_width(440.0);
+            ui.label(theme::strong(title, 15.0));
+            ui.label(RichText::new(place).color(theme::TEXT_WEAK).size(theme::FS_SMALL));
+            ui.add_space(10.0);
+            let r = ui.add(
+                TextEdit::singleline(&mut p.text)
+                    .hint_text(hint)
+                    .desired_width(f32::INFINITY)
+                    .margin(Margin::symmetric(10, 7))
+                    .font(egui::FontId::proportional(14.0)),
+            );
+            // The only field in the dialog keeps the keyboard (a context menu
+            // closing on the first frame would otherwise take it).
+            r.request_focus();
+            if std::mem::take(&mut p.focus) {
+                // Renaming selects the name without its extension, ready to type over.
+                let stem = match p.text.rfind('.') {
+                    Some(dot) if dot > 0 && p.kind == PromptKind::Rename => p.text[..dot].chars().count(),
+                    _ => p.text.chars().count(),
+                };
+                if let Some(mut st) = TextEdit::load_state(ctx, r.id) {
+                    let range =
+                        egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(stem));
+                    st.cursor.set_char_range(Some(range));
+                    st.store(ctx, r.id);
+                }
+            }
+            if r.changed() {
+                p.error = None;
+            }
+            if ui.input(|i| i.key_pressed(Key::Enter)) {
+                submit = true;
+            }
+            if let Some(e) = &p.error {
+                ui.add_space(4.0);
+                ui.label(RichText::new(e).color(theme::RED).size(12.5));
+            }
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                if ui.add(primary_button(ok)).clicked() {
+                    submit = true;
+                }
+                if ui.button(tr(lang, "Cancel", "Huỷ")).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if modal.should_close() && !submit {
+            cancel = true;
+        }
+        if submit {
+            self.actions.push(Action::SubmitPrompt);
+        } else if cancel {
+            self.prompt = None;
+        }
+    }
+
+    fn delete_popup(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.confirm_delete.clone() else { return };
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let title = if path.is_dir() {
+            self.l("Delete the folder {n} and everything in it?", "Xoá thư mục {n} và mọi thứ bên trong?")
+        } else {
+            self.l("Delete {n}?", "Xoá {n}?")
+        }
+        .replace("{n}", &name);
+        let note = self.l("It is deleted for good, not moved to the trash.", "Xoá hẳn, không chuyển vào thùng rác.");
+        let (delete, cancel) = (self.l("Delete", "Xoá"), self.l("Cancel", "Huỷ"));
+        let mut choice = None;
+        let modal = egui::Modal::new(Id::unique("confirm-delete")).show(ctx, |ui| {
+            ui.label(theme::strong(title, 15.0));
+            ui.add_space(4.0);
+            ui.label(RichText::new(note).color(theme::TEXT_WEAK));
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                let danger = egui::Button::new(RichText::new(delete).color(Color32::WHITE)).fill(theme::RED);
+                if ui.add(danger).clicked() {
+                    choice = Some(true);
+                }
+                if ui.button(cancel).clicked() {
+                    choice = Some(false);
+                }
+            });
+        });
+        if modal.should_close() && choice.is_none() {
+            choice = Some(false);
+        }
+        match choice {
+            Some(true) => self.actions.push(Action::DeleteConfirmed(path)),
+            Some(false) => self.confirm_delete = None,
+            None => {}
+        }
+    }
+
+    /// Ctrl+G: `42` or `42:7`.
+    fn goto_line_popup(&mut self, ctx: &egui::Context) {
+        if self.goto_line.is_none() {
+            return;
+        }
+        let Some(total) = self.active.and_then(|i| self.docs.get_mut(i)).map(|d| d.line_count()) else {
+            self.goto_line = None;
+            return;
+        };
+        let hint =
+            self.l("Line, or line:column (1–{n})", "Dòng, hoặc dòng:cột (1–{n})").replace("{n}", &total.to_string());
+        let Some(text) = &mut self.goto_line else { return };
+        let mut jump = None;
+        let modal = egui::Modal::new(Id::unique("goto-line")).show(ctx, |ui| {
+            ui.set_width(360.0);
+            let r = ui.add(
+                TextEdit::singleline(text)
+                    .hint_text(hint)
+                    .desired_width(f32::INFINITY)
+                    .margin(Margin::symmetric(10, 7))
+                    .font(egui::FontId::proportional(14.0)),
+            );
+            r.request_focus();
+            if ui.input(|i| i.key_pressed(Key::Enter)) {
+                jump = crate::app::parse_line_col(text);
+            }
+        });
+        if let Some((line, column)) = jump {
+            self.actions.push(Action::JumpTo(line, column));
+        } else if modal.should_close() {
+            self.goto_line = None;
+        }
+    }
+
     fn toast_view(&mut self, ctx: &egui::Context) {
         let Some((text, at)) = &self.status else { return };
         let left = Duration::from_millis(3500).saturating_sub(at.elapsed());
@@ -1896,6 +2363,53 @@ impl HutacaApp {
     }
 }
 
+/// What the Explorer's right-click menu needs to know.
+struct FileMenu<'a> {
+    lang: Lang,
+    root: &'a Path,
+}
+
+fn tr(lang: Lang, en: &'static str, vi: &'static str) -> &'static str {
+    if lang == Lang::Vi { vi } else { en }
+}
+
+/// Copy path / Copy relative path.
+fn copy_path_items(ui: &mut Ui, lang: Lang, root: Option<&Path>, path: &Path) {
+    if ui.button(tr(lang, "Copy path", "Copy đường dẫn")).clicked() {
+        ui.ctx().copy_text(path.display().to_string());
+        ui.close();
+    }
+    if let Some(root) = root
+        && ui.button(tr(lang, "Copy relative path", "Copy đường dẫn tương đối")).clicked()
+    {
+        ui.ctx().copy_text(hutaca_core::workspace::display_path(root, path));
+        ui.close();
+    }
+}
+
+/// The right-click menu of a file or folder in the Explorer (`is_root`: the blank space under the tree).
+fn file_menu(ui: &mut Ui, menu: &FileMenu<'_>, path: &Path, is_dir: bool, a: &mut Vec<Action>) {
+    let lang = menu.lang;
+    let dir = if is_dir { path } else { path.parent().unwrap_or(menu.root) };
+    let is_root = path == menu.root;
+    let mut item = |ui: &mut Ui, label: &str, action: Action| {
+        if ui.button(label).clicked() {
+            a.push(action);
+            ui.close();
+        }
+    };
+    item(ui, tr(lang, "New file…", "File mới…"), Action::NewFile(dir.to_path_buf()));
+    item(ui, tr(lang, "New folder…", "Thư mục mới…"), Action::NewFolder(dir.to_path_buf()));
+    if !is_root {
+        ui.separator();
+        item(ui, tr(lang, "Rename…", "Đổi tên…"), Action::Rename(path.to_path_buf()));
+        item(ui, tr(lang, "Delete…", "Xoá…"), Action::Delete(path.to_path_buf()));
+    }
+    ui.separator();
+    copy_path_items(ui, lang, Some(menu.root), path);
+}
+
+#[allow(clippy::too_many_arguments)]
 fn tree_node(
     ui: &mut Ui,
     node: &TreeNode,
@@ -1903,6 +2417,7 @@ fn tree_node(
     expanded: &std::collections::BTreeSet<std::path::PathBuf>,
     toggled: &mut Vec<std::path::PathBuf>,
     active: Option<&Path>,
+    menu: &FileMenu<'_>,
     a: &mut Vec<Action>,
 ) {
     let indent = depth as f32 * 14.0;
@@ -1916,9 +2431,10 @@ fn tree_node(
         if r.inner.clicked() {
             toggled.push(node.path.clone());
         }
+        r.inner.context_menu(|ui| file_menu(ui, menu, &node.path, true, a));
         if open {
             for c in &node.children {
-                tree_node(ui, c, depth + 1, expanded, toggled, active, a);
+                tree_node(ui, c, depth + 1, expanded, toggled, active, menu, a);
             }
         }
     } else {
@@ -1926,9 +2442,11 @@ fn tree_node(
             ui.add_space(indent + 14.0);
             let is_active = active == Some(node.path.as_path());
             let text = RichText::new(&node.name).color(if is_active { theme::ACCENT } else { theme::TEXT_WEAK });
-            if ui.add(Label::new(text).sense(Sense::click()).truncate()).clicked() {
+            let r = ui.add(Label::new(text).sense(Sense::click()).truncate());
+            if r.clicked() {
                 a.push(Action::OpenFile(node.path.clone(), None));
             }
+            r.context_menu(|ui| file_menu(ui, menu, &node.path, false, a));
         });
     }
 }

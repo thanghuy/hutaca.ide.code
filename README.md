@@ -15,6 +15,11 @@ IDE nhẹ viết bằng Rust, chỉ để **chạy và debug** web (Angular, Rea
 - **Ctrl+F12: hàm nào gọi hàm này** (cũng Alt+Shift+H, hoặc chuột phải → *Show callers*). Dùng language server (call hierarchy) khi có, không thì tìm theo văn bản song song trên mọi file cùng họ ngôn ngữ, bỏ qua comment và chuỗi. Danh sách mở ngay cạnh, ↑/↓/Enter để nhảy.
 - **F12: tới định nghĩa** (LSP hoặc tìm văn bản). Từ khoá như `var` được bỏ qua.
 - Editor gọn: tô màu C#, TS/JS, HTML, CSS, JSON, SQL…; lưu Ctrl+S; tìm trong file Ctrl+F; mở nhanh Ctrl+P; tìm toàn workspace Ctrl+Shift+F; Explorer; Git (nhánh, file đổi); Terminal thật (PTY, Ctrl+`): nhiều tab, màu 256/truecolor, chạy được vim/less/htop, chọn để copy, Ctrl+Shift+C/V, cuộn lịch sử. Thanh trạng thái: nhánh git, số lỗi/cảnh báo, cấu hình đang chạy, dòng/cột, ngôn ngữ, language server. Breakpoint đi theo dòng code khi sửa; hỏi trước khi đóng tab hoặc thoát mà chưa lưu.
+- **Theo kịp AI agent**: file đang mở bị sửa từ bên ngoài (agent, `git checkout`, formatter) thì tự nạp lại; nếu tab cũng đang có thay đổi chưa lưu thì hiện cảnh báo *Nạp lại / Ghi đè*, và Ctrl+S không lặng lẽ ghi đè thay đổi của agent. File bị xoá thì báo, lưu để ghi lại.
+- Soạn thảo: Tab / Shift+Tab thụt lề cả vùng chọn, Enter giữ thụt lề (thêm một mức sau `{ ( [`), Ctrl+/ comment, Alt+↑/↓ chuyển dòng, Shift+Alt+↑/↓ nhân đôi dòng, Ctrl+Shift+K xoá dòng; thụt lề (tab hay mấy dấu cách) đoán theo từng file. Thay thế Ctrl+H, đi tới dòng Ctrl+G, lưu tất cả Ctrl+Alt+S.
+- **Format chuẩn cho JS/TS và C#** (Shift+Alt+F): gọi đúng công cụ của dự án để kết quả trùng với CI và máy đồng nghiệp: **Prettier** cho TS/JS/JSON/CSS/HTML/Markdown/YAML (của workspace trong `node_modules/.bin`, không có thì trên PATH); C# dùng **CSharpier** nếu dự án đã chọn (`.config/dotnet-tools.json` hoặc `.csharpierrc`), không thì language server, rồi `dotnet format` theo `.editorconfig`. Format cả văn bản chưa lưu, chạy nền, một lần Ctrl+Z; breakpoint và con trỏ đi theo dòng. *Format khi lưu* bật/tắt bằng nút `{ }` ở thanh trạng thái. Lệnh *Tạo cấu hình format chuẩn* ghi `.editorconfig` (luật .NET chuẩn, 2 dấu cách cho web, 4 cho C#), `.prettierrc.json` và `.hutaca/settings.toml` nếu còn thiếu, không ghi đè file có sẵn.
+- **Bảng lệnh** (Ctrl+Shift+P hoặc F1): mọi lệnh kèm phím tắt, gõ để lọc (gõ không dấu cũng được: "format chuan"). Cũng là chỗ tra phím tắt.
+- Explorer: chuột phải để tạo file / thư mục (gõ `a/b.ts` tạo luôn thư mục), đổi tên, xoá, copy đường dẫn; tab và breakpoint đi theo khi đổi tên. Chuột phải tab: đóng tab khác / bên phải / đã lưu, hiện trong Explorer.
 - Cửa sổ nhỏ: bấm lại icon đang chọn ở thanh trái để ẩn/hiện khung bên.
 - Giao diện tiếng Việt / English (menu workspace), nhớ workspace, tab đang mở, breakpoint và cấu hình đang chọn.
 - macOS, Linux, Windows. Một file chạy ~15 MB, khởi động tức thì, vẽ bằng GPU (egui).
@@ -70,11 +75,46 @@ Script tải **netcoredbg** và **js-debug** vào `~/.hutaca/tools`, và tùy ch
 | F9 | Bật/tắt breakpoint |
 | F10 / F11 / Shift+F11 | Step over / into / out |
 | Ctrl+F, F3 / Shift+F3 | Tìm trong file, kết quả sau / trước |
+| Ctrl+H (⌘⌥F) | Thay thế trong file |
+| Ctrl+G | Đi tới dòng (`42` hoặc `42:7`) |
+| Tab / Shift+Tab | Thụt lề / bớt thụt lề các dòng đang chọn |
+| Ctrl+/ | Comment / bỏ comment |
+| Alt+↑ / Alt+↓ | Chuyển dòng lên / xuống |
+| Shift+Alt+↑ / ↓ | Nhân đôi dòng |
+| Ctrl+Shift+K | Xoá dòng |
+| Ctrl+Enter / Ctrl+Shift+Enter | Chèn dòng bên dưới / bên trên |
+| Ctrl+L | Chọn dòng (bấm tiếp để chọn thêm) |
+| Ctrl+] / Ctrl+[ | Thụt lề / bớt thụt lề dòng |
+| Shift+Alt+F (Linux: cả Ctrl+Shift+I) | Format file |
+| Ctrl+Shift+P, F1 | Bảng lệnh |
 | Ctrl+P | Mở nhanh file |
 | Ctrl+Shift+F | Tìm trong workspace |
-| Ctrl+S / Ctrl+W | Lưu / đóng tab |
+| Ctrl+S / Ctrl+Alt+S / Ctrl+W | Lưu / lưu tất cả / đóng tab |
+| Ctrl+Tab, Ctrl+PageDown / Ctrl+Shift+Tab, Ctrl+PageUp | Tab sau / tab trước |
+| Ctrl+B / Ctrl+J | Ẩn/hiện khung bên / khung dưới |
+| Ctrl+Shift+E / D / G | Explorer / Chạy & Debug / Git |
 | Ctrl+O | Mở thư mục (hoặc gõ đường dẫn trong menu workspace) |
 | Ctrl+` | Terminal |
+
+Trên macOS dùng ⌘ thay Ctrl (trừ Ctrl+Tab, Ctrl+G, Ctrl+F5, Ctrl+`); bảng lệnh ghi phím theo kiểu Mac.
+
+## Format code
+
+| File | Công cụ (cái đầu tiên có) | Cấu hình đọc từ |
+|---|---|---|
+| TS, JS, JSON, CSS/SCSS, HTML, Markdown, YAML | Prettier của workspace → Prettier trên PATH → language server | `.prettierrc*`, `package.json#prettier`, `.editorconfig` |
+| C# | CSharpier (khi dự án đã chọn) → language server → `dotnet format whitespace` | `.editorconfig`, `.csharpierrc*` |
+
+Ghi đè trong `.hutaca/settings.toml` (mở bằng bảng lệnh → *Mở cài đặt*):
+
+```toml
+[format]
+on_save = true      # format khi Ctrl+S / Ctrl+Alt+S
+web = "auto"        # "auto" | "prettier" | "lsp" | "off"
+csharp = "auto"     # "auto" | "csharpier" | "dotnet" | "lsp" | "off"
+```
+
+Thiếu công cụ thì Hutaca nói cần cài gì (`npm install --save-dev prettier`, .NET SDK, `dotnet tool install -g csharpier`) và không đụng vào văn bản.
 
 ## Cấu hình `.hutaca/launch.toml`
 

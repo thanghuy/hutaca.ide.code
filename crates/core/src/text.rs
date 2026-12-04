@@ -143,6 +143,67 @@ pub fn shift_lines(
         .collect()
 }
 
+/// Where 0-based `lines` of `old` are in `new` after a change that may touch
+/// lines all over the file (formatting, a file rewritten on disk), where
+/// [`shift_lines`] would pile them up. A line diff that ignores whitespace,
+/// so a re-indented line is still the same line; a line in a rewritten block
+/// keeps its offset in the block.
+pub fn map_lines(old: &str, new: &str, lines: &std::collections::BTreeSet<usize>) -> std::collections::BTreeSet<usize> {
+    if old == new || lines.is_empty() {
+        return lines.clone();
+    }
+    let mapper = LineMapper::new(old, new);
+    lines.iter().map(|&l| mapper.map(l)).collect()
+}
+
+/// The line diff behind [`map_lines`], to map several lines (breakpoints, the cursor) at once.
+pub struct LineMapper {
+    ops: Vec<(std::ops::Range<usize>, std::ops::Range<usize>)>,
+    /// Each line without whitespace, old and new.
+    old: Vec<String>,
+    new: Vec<String>,
+}
+
+impl LineMapper {
+    pub fn new(old: &str, new: &str) -> Self {
+        let key = |text: &str| -> Vec<String> {
+            text.split('\n').map(|l| l.chars().filter(|c| !c.is_whitespace()).collect()).collect()
+        };
+        let (a, b) = (key(old), key(new));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        let ops = similar::capture_diff_slices_deadline(similar::Algorithm::Myers, &a, &b, Some(deadline))
+            .iter()
+            .map(|op| {
+                let (_, old_range, new_range) = op.as_tag_tuple();
+                (old_range, new_range)
+            })
+            .collect();
+        Self { ops, old: a, new: b }
+    }
+
+    pub fn map(&self, line: usize) -> usize {
+        let last = self.new.len().saturating_sub(1);
+        for (old, new) in &self.ops {
+            if !old.contains(&line) {
+                continue;
+            }
+            if old.len() == new.len() || new.is_empty() {
+                return (new.start + (line - old.start).min(new.len().saturating_sub(1))).min(last);
+            }
+            // A rewritten block (lines split or joined): the new line that
+            // starts most like this one, else the same offset in the block.
+            let key = &self.old[line];
+            let common = |n: &String| key.chars().zip(n.chars()).take_while(|(x, y)| x == y).count();
+            let best = new.clone().map(|j| (common(&self.new[j]), j)).max_by_key(|&(c, j)| (c, std::cmp::Reverse(j)));
+            return match best {
+                Some((c, j)) if c > 0 => j,
+                _ => (new.start + (line - old.start).min(new.len() - 1)).min(last),
+            };
+        }
+        line.min(last)
+    }
+}
+
 /// Every match of `query` in `text`, as char ranges, at most `limit`.
 /// Case-insensitive matching folds each char to its first lowercase char, so
 /// char positions stay the same as in `text`.
@@ -164,6 +225,31 @@ pub fn find_all(text: &str, query: &str, case_sensitive: bool, limit: usize) -> 
         byte = at;
         out.push(ch..ch + len);
         from = at + needle.len();
+    }
+    out
+}
+
+/// `text` with each char range of `ranges` (sorted, not overlapping) replaced by `with`.
+pub fn replace_ranges(text: &str, ranges: &[std::ops::Range<usize>], with: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut ranges = ranges.iter().peekable();
+    let mut skip_until = None;
+    for (i, c) in text.chars().enumerate() {
+        if skip_until.is_some_and(|end| i < end) {
+            continue;
+        }
+        skip_until = None;
+        if let Some(r) = ranges.next_if(|r| r.start == i) {
+            out.push_str(with);
+            if r.end > i {
+                skip_until = Some(r.end);
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    if ranges.peek().is_some_and(|r| r.start >= text.chars().count()) {
+        out.push_str(with);
     }
     out
 }
@@ -228,5 +314,29 @@ mod tests {
         assert_eq!(find_all(text, "order", false, 2).len(), 2);
         assert!(find_all(text, "", false, 100).is_empty());
         assert_eq!(find_all("aaaa", "aa", true, 100), vec![0..2, 2..4], "no overlaps");
+    }
+
+    #[test]
+    fn lines_follow_a_reformat() {
+        let set = |v: &[usize]| v.iter().copied().collect::<std::collections::BTreeSet<_>>();
+        let old = "class A {\nvoid B(){\nx=1;\n  y();\n}\n}\n";
+        // Re-indented, a line split in two, spaces added: each line is still found.
+        let new = "class A\n{\n    void B()\n    {\n        x = 1;\n        y();\n    }\n}\n";
+        assert_eq!(map_lines(old, new, &set(&[1, 2, 3, 5])), set(&[2, 4, 5, 7]));
+        assert_eq!(shift_lines(old, new, &set(&[2, 3])).len(), 1, "what map_lines fixes");
+        // A deleted line maps to where it was; past the end clamps.
+        assert_eq!(map_lines("a\nb\nc", "a\nc", &set(&[1, 2])), set(&[1]));
+        assert_eq!(LineMapper::new("a\nb\nc", "a").map(2), 0);
+    }
+
+    #[test]
+    fn replaces_ranges() {
+        let text = "Đặt order, order đặt";
+        let ranges = find_all(text, "order", false, 100);
+        assert_eq!(replace_ranges(text, &ranges, "đơn"), "Đặt đơn, đơn đặt");
+        assert_eq!(replace_ranges(text, &ranges[1..], ""), "Đặt order,  đặt");
+        let end = std::slice::from_ref(&(2..2));
+        assert_eq!(replace_ranges("ab", end, "!"), "ab!", "at the end");
+        assert_eq!(replace_ranges("ab", &[], "!"), "ab");
     }
 }
