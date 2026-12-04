@@ -121,3 +121,27 @@ jobs:
       - name: Microsoft Defender scan
         shell: pwsh
         run: scripts\defender-scan.ps1 target\release\hutaca.exe dist\*-setup.exe scripts\install-debuggers.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hutaca-exe
+          path: target/release/hutaca.exe
+          retention-days: 3
+
+  # The MSI (packaging/windows/hutaca.wxs) still builds with wixl.
+  msi:
+    needs: defender
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: hutaca-exe
+          path: bin
+      - run: |
+          sudo apt-get update && sudo apt-get install -y wixl msitools
+          version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          wixl -a x64 -D Version="$version" -D BinDir="$PWD/bin" -D SrcDir="$PWD" -o hutaca.msi packaging/windows/hutaca.wxs
+          msiinfo suminfo hutaca.msi
+          msiinfo export hutaca.msi File | grep -q '^hutaca.exe'

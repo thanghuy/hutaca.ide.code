@@ -18,6 +18,19 @@ Hutaca không chứa mã độc. Các antivirus và EDR (Microsoft Defender for 
 
 Kết luận: các sửa trong repo giảm điểm heuristic, nhưng **chỉ ký số mới giải quyết triệt để** ở mạng bảo mật cao.
 
+### Trường hợp đã gặp: `BehavesLike.Win32.ObfuscatedPoly.tc`
+
+Tên `BehavesLike.*` là của **Skyhigh / Trellix Secure Web Gateway** (trước là McAfee Web Gateway): **proxy web của công ty** chạy giả lập file lúc tải về và chặn ngay ở gateway. Phân tích bản 0.1.1:
+
+| File | Đặc điểm | Kết luận |
+|---|---|---|
+| `hutaca.exe` | entropy 6.4/8, có Rich header, import bình thường, không nén | Trông như chương trình biên dịch bình thường |
+| `…-setup.exe` (Inno, nén LZMA) | Stub Delphi ~0.9 MB + **4.7 MB dữ liệu nén entropy 8.00**, không chữ ký | Đúng hình dạng mã độc bị pack, nên bị `ObfuscatedPoly` |
+
+Đã sửa: bộ cài Inno **không nén** nữa (to gấp đôi, nhưng dữ liệu bên trong là chính `hutaca.exe`); thêm **bộ cài MSI** (`Hutaca-<phiên bản>-windows-x64.msi`): không phải file PE nên không chạy vào heuristic `BehavesLike.Win32`, và IT triển khai được (`msiexec /i Hutaca-….msi /qn`, Intune, GPO). MSI cài cho mọi người dùng (cần admin) và không thêm `hutaca` vào PATH. Trong lúc chờ, tải `…-portable.zip` (chỉ chứa `hutaca.exe`).
+
+Nếu gateway vẫn chặn: IT gửi mẫu cho Skyhigh/Trellix (detection GAM `BehavesLike.*`: gửi URL bị chặn + dòng log, theo [hướng dẫn của Skyhigh](https://success.skyhighsecurity.com/Skyhigh_Secure_Web_Gateway_(On-Prem)/Secure_Web_Gateway_Product_Guide/Legacy_KB_Articles/Malware_Submission_-_How_to_submit_false_positive%2F%2Fnegative_samples_for_review/Support_-_Workflow_for_Malware_Sample_Submission)), hoặc thêm URL `github.com/thanghuy/hutaca.ide.code/releases/*` / hash SHA-256 vào danh sách cho phép của gateway. Người phát hành gửi cho Trellix theo địa chỉ trong [danh sách liên hệ false positive của VirusTotal](https://docs.virustotal.com/docs/false-positive-contacts). Ký số (mục 4) giúp GTI của Trellix tin file.
+
 ## 2. Rà soát luồng bảo mật
 
 | Mức | Vấn đề | Trạng thái |
@@ -46,6 +59,7 @@ Kết luận: các sửa trong repo giảm điểm heuristic, nhưng **chỉ ký
 | `secrets` | Mật khẩu, token, khóa lỡ commit, cả lịch sử (gitleaks) | Tìm thấy secret |
 | `workflows` | Lỗi cấu hình GitHub Actions: template injection, lộ token, quyền quá rộng (zizmor) | Kết quả ở tab Security |
 | `defender` | Build `hutaca.exe` + bộ cài như bản release, kiểm tra thông tin phiên bản, rồi **quét bằng Microsoft Defender** (bật lại cloud protection, gỡ exclusion của runner) | Defender gắn cờ một file |
+| `msi` | Build thử bộ cài MSI bằng wixl | `packaging/windows/hutaca.wxs` hỏng |
 
 `release.yml` cũng quét Defender trước khi phát hành, và nếu có secret `VIRUSTOTAL_API_KEY` thì gửi mọi file lên VirusTotal (~70 engine; link báo cáo trong log). Dependabot (`.github/dependabot.yml`) mở PR cập nhật thư viện Rust và GitHub Actions mỗi tuần.
 
@@ -75,6 +89,7 @@ Các lựa chọn, tính đến cuối 2026, cho một dự án mã nguồn mở
      </artifact-configuration>
      ```
    - slug `setup`: như trên với `<pe-file path="Hutaca-*-windows-x64-setup.exe">`.
+   - slug `msi`: `<msi-file path="Hutaca-*-windows-x64.msi"><authenticode-sign/></msi-file>` trong `<zip-file>`.
 3. Trên GitHub (Settings → Secrets and variables → Actions):
    - Variable `SIGNPATH_ORGANIZATION_ID` (tùy chọn: `SIGNPATH_PROJECT`, `SIGNPATH_POLICY` nếu đặt tên khác).
    - Secret `SIGNPATH_API_TOKEN`.
@@ -113,7 +128,7 @@ Sau khi ký: SmartScreen cần thời gian (vài trăm lượt tải) để tíc
 
 - [ ] Ký số bằng SignPath (mục 4): việc quan trọng nhất.
 - [ ] Workspace Trust: chưa chạy `tsc`, language server, debugger trong `node_modules` của thư mục, chưa cho Run, cho tới khi người dùng tin cậy thư mục.
-- [ ] Bộ cài MSI (WiX) bên cạnh Inno: IT triển khai qua Intune/GPO dễ hơn và ít bị heuristic hơn.
+- [x] Bộ cài MSI bên cạnh Inno (`packaging/windows/hutaca.wxs`, build bằng wixl).
 - [ ] Ký luôn `install-debuggers.ps1` (cho máy đặt PowerShell `AllSigned`) và trình gỡ cài đặt.
 - [ ] Ghim GitHub Actions theo commit SHA (zizmor sẽ nhắc); Dependabot giữ chúng mới.
 - [ ] macOS: ký và notarize bằng Apple Developer ID (99 USD/năm) để Gatekeeper không chặn.

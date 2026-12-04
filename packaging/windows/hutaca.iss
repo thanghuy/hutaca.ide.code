@@ -44,8 +44,11 @@ SetupIconFile=..\icon.ico
 UninstallDisplayIcon={app}\hutaca.exe
 UninstallDisplayName=Hutaca IDE
 LicenseFile=..\..\LICENSE
-Compression=lzma2/max
-SolidCompression=yes
+; No compression, on purpose: a small setup program followed by megabytes of
+; LZMA data (entropy 8.0) is what packed malware looks like, and web gateways
+; (Skyhigh/Trellix "BehavesLike.Win32.ObfuscatedPoly") block it. Stored files
+; make the installer about twice as big but look like what they are.
+Compression=none
 WizardStyle=modern
 
 [Languages]

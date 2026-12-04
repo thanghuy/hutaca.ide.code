@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  MSI installer for Windows, for networks that block .exe installers and for
+  IT departments that deploy software (Intune, Group Policy, SCCM).
+  Installs for all users (needs admin); unlike the .exe installer it doesn't
+  add hutaca to PATH (wixl has no Environment element). Silently:
+    msiexec /i Hutaca-<version>-windows-x64.msi /qn
+  Built on Linux with wixl (msitools) by .github/workflows/release.yml:
+    wixl -a x64 -D Version=0.1.1 -D BinDir=<folder with hutaca.exe> -D SrcDir=<repo> -o out.msi hutaca.wxs
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="Hutaca IDE" Version="$(var.Version)" Manufacturer="Hutaca" Language="1033"
+           UpgradeCode="{0F3B7A52-6C1D-4F0E-9B8A-3E5D2C7A9B14}">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine"
+             Description="Hutaca IDE $(var.Version)" Manufacturer="Hutaca"
+             Comments="https://github.com/thanghuy/hutaca.ide.code"/>
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Hutaca IDE is already installed."/>
+    <Media Id="1" Cabinet="hutaca.cab" EmbedCab="yes"/>
+
+    <Icon Id="hutaca.ico" SourceFile="$(var.SrcDir)/packaging/icon.ico"/>
+    <Property Id="ARPPRODUCTICON" Value="hutaca.ico"/>
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/thanghuy/hutaca.ide.code"/>
+    <Property Id="ARPHELPLINK" Value="https://github.com/thanghuy/hutaca.ide.code/issues"/>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="Hutaca IDE">
+          <Component Id="Program" Guid="{8A1E4C3B-2D5F-4A6E-9C7B-1F0D3E5A7C92}" Win64="yes">
+            <File Id="hutaca.exe" Name="hutaca.exe" Source="$(var.BinDir)/hutaca.exe" KeyPath="yes"/>
+          </Component>
+          <Component Id="Docs" Guid="{3C5B7D9E-1A2F-4B3C-8D4E-6F7A8B9C0D15}" Win64="yes">
+            <File Id="README.md" Name="README.md" Source="$(var.SrcDir)/README.md" KeyPath="yes"/>
+            <File Id="LICENSE" Name="LICENSE" Source="$(var.SrcDir)/LICENSE"/>
+          </Component>
+          <Directory Id="ScriptsDir" Name="scripts">
+            <Component Id="Scripts" Guid="{5E7F9A1B-3C4D-4E5F-8A6B-7C8D9E0F1A26}" Win64="yes">
+              <File Id="install_debuggers.ps1" Name="install-debuggers.ps1" Source="$(var.SrcDir)/scripts/install-debuggers.ps1" KeyPath="yes"/>
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="StartMenu" Guid="{7A9B1C3D-5E6F-4A7B-9C8D-0E1F2A3B4C37}" Win64="yes">
+          <Shortcut Id="StartMenuShortcut" Name="Hutaca IDE" Description="Run and debug web and C# projects"
+                    Target="[INSTALLDIR]hutaca.exe" WorkingDirectory="INSTALLDIR"/>
+          <RegistryValue Root="HKLM" Key="Software\Hutaca\IDE" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes"/>
+        </Component>
+      </Directory>
+
+      <!-- "Open with Hutaca" on a folder and on a folder's background. -->
+      <Component Id="ContextMenu" Guid="{9C1D3E5F-7A8B-4C9D-8E0F-2A3B4C5D6E48}" Win64="yes">
+        <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\Hutaca" Type="string" Value="Open with Hutaca" KeyPath="yes"/>
+        <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\Hutaca" Name="Icon" Type="string" Value="&quot;[INSTALLDIR]hutaca.exe&quot;"/>
+        <RegistryValue Root="HKLM" Key="Software\Classes\Directory\shell\Hutaca\command" Type="string" Value="&quot;[INSTALLDIR]hutaca.exe&quot; &quot;%1&quot;"/>
+        <RegistryValue Root="HKLM" Key="Software\Classes\Directory\Background\shell\Hutaca" Type="string" Value="Open with Hutaca"/>
+        <RegistryValue Root="HKLM" Key="Software\Classes\Directory\Background\shell\Hutaca" Name="Icon" Type="string" Value="&quot;[INSTALLDIR]hutaca.exe&quot;"/>
+        <RegistryValue Root="HKLM" Key="Software\Classes\Directory\Background\shell\Hutaca\command" Type="string" Value="&quot;[INSTALLDIR]hutaca.exe&quot; &quot;%V&quot;"/>
+      </Component>
+    </Directory>
+
+    <Feature Id="Main" Title="Hutaca IDE" Level="1">
+      <ComponentRef Id="Program"/>
+      <ComponentRef Id="Docs"/>
+      <ComponentRef Id="Scripts"/>
+      <ComponentRef Id="StartMenu"/>
+      <ComponentRef Id="ContextMenu"/>
+    </Feature>
+  </Product>
+</Wix>

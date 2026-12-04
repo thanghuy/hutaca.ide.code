@@ -25,7 +25,7 @@ Tải bộ cài ở trang [Releases](https://github.com/thanghuy/hutaca.ide.code
 
 | Hệ điều hành | File |
 |---|---|
-| Windows 10/11 (x64) | `Hutaca-<phiên bản>-windows-x64-setup.exe` (bộ cài: Start menu, icon desktop, thêm `hutaca` vào PATH, "Open with Hutaca" khi chuột phải thư mục), hoặc `…-portable.zip` |
+| Windows 10/11 (x64) | `Hutaca-<phiên bản>-windows-x64-setup.exe` (bộ cài: Start menu, icon desktop, thêm `hutaca` vào PATH, "Open with Hutaca" khi chuột phải thư mục), `…-windows-x64.msi` (cho mạng công ty chặn `.exe`, IT triển khai bằng `msiexec /i … /qn`), hoặc `…-portable.zip` |
 | macOS 11+ (Apple silicon và Intel) | `Hutaca-<phiên bản>-macos-universal.dmg`: kéo vào Applications |
 | Ubuntu/Debian | `hutaca_<phiên bản>_amd64.deb`: `sudo apt install ./hutaca_*_amd64.deb` |
 | Linux khác | `hutaca-<phiên bản>-linux-x64.tar.gz` |
