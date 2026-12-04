@@ -31,6 +31,16 @@ Tên `BehavesLike.*` là của **Skyhigh / Trellix Secure Web Gateway** (trướ
 
 Nếu gateway vẫn chặn: IT gửi mẫu cho Skyhigh/Trellix (detection GAM `BehavesLike.*`: gửi URL bị chặn + dòng log, theo [hướng dẫn của Skyhigh](https://success.skyhighsecurity.com/Skyhigh_Secure_Web_Gateway_(On-Prem)/Secure_Web_Gateway_Product_Guide/Legacy_KB_Articles/Malware_Submission_-_How_to_submit_false_positive%2F%2Fnegative_samples_for_review/Support_-_Workflow_for_Malware_Sample_Submission)), hoặc thêm URL `github.com/thanghuy/hutaca.ide.code/releases/*` / hash SHA-256 vào danh sách cho phép của gateway. Người phát hành gửi cho Trellix theo địa chỉ trong [danh sách liên hệ false positive của VirusTotal](https://docs.virustotal.com/docs/false-positive-contacts). Ký số (mục 4) giúp GTI của Trellix tin file.
 
+Kết quả thử ở mạng có Skyhigh/Trellix (bản 0.1.2): **MSI tải về được**, còn `…-setup.exe` vẫn bị chặn dù đã bỏ nén (gateway chặn chính stub Delphi chưa ký của Inno Setup). Ở mạng công ty, dùng MSI.
+
+### Edge: "… isn't commonly downloaded. Make sure you trust … before you open it"
+
+Đây là **SmartScreen** (danh tiếng file), không phải phát hiện virus: file mới, ít người tải, chưa ký số. Mỗi phiên bản mới đều bắt đầu lại từ đầu.
+
+- Nếu máy cho phép: trong danh sách Downloads của Edge, rê chuột lên file → `…` → **Keep** → **Show more** → **Keep anyway**. Khi chạy, nếu Windows hỏi "Windows protected your PC" → **More info** → **Run anyway**.
+- Nếu không có nút Keep anyway: công ty đã khóa bằng chính sách (`PreventSmartScreenPromptOverrideForFiles`). Đừng tìm cách vượt qua; nhờ IT duyệt file (theo hash SHA-256 trong `SHA256SUMS.txt`, hoặc theo publisher khi đã ký) hoặc cài giúp bằng `msiexec /i Hutaca-<phiên bản>-windows-x64.msi /qn`.
+- Cách bỏ cảnh báo cho mọi người: **ký số** (mục 4). Chứng thư của SignPath Foundation dùng chung cho nhiều dự án nên thường đã có danh tiếng SmartScreen; file đã ký cũng được IT duyệt theo publisher một lần cho mọi phiên bản.
+
 ## 2. Rà soát luồng bảo mật
 
 | Mức | Vấn đề | Trạng thái |

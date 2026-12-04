@@ -32,7 +32,7 @@ Tải bộ cài ở trang [Releases](https://github.com/thanghuy/hutaca.ide.code
 
 Bộ cài chưa ký số: Windows SmartScreen có thể hỏi (More info → Run anyway); macOS lần đầu mở bằng chuột phải → Open. Bộ cài do `.github/workflows/release.yml` build khi đẩy tag `v*` (script trong `packaging/`), kèm `SHA256SUMS.txt`, chứng thực nguồn gốc build và SBOM.
 
-Antivirus hoặc mạng công ty báo virus? Xem [docs/SECURITY.md](docs/SECURITY.md): nguyên nhân, cách IT kiểm tra file, cài debugger offline, và kế hoạch ký số.
+Mạng công ty chặn file `.exe`? Tải bản `.msi`. Edge báo *"isn't commonly downloaded"* là cảnh báo SmartScreen cho file mới chưa ký số, không phải virus. Antivirus hoặc mạng công ty báo virus? Xem [docs/SECURITY.md](docs/SECURITY.md): nguyên nhân, cách IT kiểm tra file, cài debugger offline, và kế hoạch ký số.
 
 Hoặc chạy từ mã nguồn:
 
