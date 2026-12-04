@@ -46,6 +46,13 @@ pub enum Command {
     DuplicateUp,
     DuplicateDown,
     DeleteLines,
+    /// Ctrl+]: indent the lines (even with no selection).
+    IndentLines,
+    /// Ctrl+Enter / Ctrl+Shift+Enter: a new indented line below / above, wherever the caret is.
+    InsertLineBelow,
+    InsertLineAbove,
+    /// Ctrl+L: select the line; again, the next one too.
+    SelectLine,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -71,6 +78,10 @@ pub fn apply(command: Command, text: &str, selection: Selection, options: Option
         Command::DuplicateUp => duplicate(text, [a, c], true),
         Command::DuplicateDown => duplicate(text, [a, c], false),
         Command::DeleteLines => delete_lines(text, [a, c]),
+        Command::IndentLines => indent_lines(text, [a, c], options.indent),
+        Command::InsertLineBelow => insert_line(text, [a, c], options.indent, false),
+        Command::InsertLineAbove => insert_line(text, [a, c], options.indent, true),
+        Command::SelectLine => select_line(text, [a, c])?,
     };
     let selection = Selection::new(char_of(&out, points[0]), char_of(&out, points[1]));
     Some(Edit { text: out, selection })
@@ -218,12 +229,47 @@ fn indent(text: &str, points: [usize; 2], unit: &str) -> (String, [usize; 2]) {
         let caret = s + ins.len();
         return (format!("{}{ins}{}", &text[..s], &text[e..]), [caret, caret]);
     }
-    let reps: Vec<_> = block(text, points)
-        .into_iter()
-        .filter(|l| l.end > l.start)
-        .map(|l| (l.start..l.start, unit.to_string()))
-        .collect();
+    indent_lines(text, points, unit)
+}
+
+fn indent_lines(text: &str, points: [usize; 2], unit: &str) -> (String, [usize; 2]) {
+    let lines = block(text, points);
+    if let [line] = lines[..] {
+        // One line: the caret stays with the text it was on.
+        let out = format!("{}{unit}{}", &text[..line.start], &text[line.start..]);
+        return (out, points.map(|p| p + unit.len()));
+    }
+    let reps: Vec<_> =
+        lines.into_iter().filter(|l| l.end > l.start).map(|l| (l.start..l.start, unit.to_string())).collect();
     replace(text, &reps, points)
+}
+
+fn insert_line(text: &str, points: [usize; 2], unit: &str, above: bool) -> (String, [usize; 2]) {
+    let lines = block(text, points);
+    let line = if above { lines[0] } else { lines[lines.len() - 1] };
+    let content = &text[line.start..line.end];
+    let mut indent: String = content.chars().take_while(|c| is_space(*c)).collect();
+    if !above && matches!(content.trim_end().chars().last(), Some('{' | '(' | '[')) {
+        indent.push_str(unit);
+    }
+    let sep = line_break(text);
+    let (at, ins, caret) = if above {
+        (line.start, format!("{indent}{sep}"), line.start + indent.len())
+    } else {
+        (line.end, format!("{sep}{indent}"), line.end + sep.len() + indent.len())
+    };
+    (format!("{}{ins}{}", &text[..at], &text[at..]), [caret, caret])
+}
+
+fn select_line(text: &str, points: [usize; 2]) -> Option<(String, [usize; 2])> {
+    let lines = block(text, points);
+    let (first, last) = (lines[0], lines[lines.len() - 1]);
+    let (s, e) = (points[0].min(points[1]), points[0].max(points[1]));
+    let mut end = last.next;
+    if s == first.start && e == last.next && e > s && last.has_break() {
+        end = line_at(text, last.next).next; // already whole lines: one more
+    }
+    Some((text.to_string(), [first.start, end]))
 }
 
 fn outdent(text: &str, points: [usize; 2], unit: &str) -> Option<(String, [usize; 2])> {
@@ -530,6 +576,19 @@ mod tests {
         assert_eq!(ok(Command::DeleteLines, "a\nb|"), "a|");
         assert_eq!(ok(Command::DeleteLines, "[a\nb]\nc"), "c|");
         assert_eq!(ok(Command::DeleteLines, "on|ly"), "|");
+    }
+
+    #[test]
+    fn insert_select_and_indent_lines() {
+        assert_eq!(ok(Command::InsertLineBelow, "  a|b\nc"), "  ab\n  |\nc");
+        assert_eq!(ok(Command::InsertLineBelow, "  if (x) {|  "), "  if (x) {  \n      |");
+        assert_eq!(ok(Command::InsertLineAbove, "a\n  b|c"), "a\n  |\n  bc");
+        assert_eq!(ok(Command::SelectLine, "a\nb|b\nc"), "a\n[bb\n]c");
+        assert_eq!(ok(Command::SelectLine, "a\n[bb\n]c\nd"), "a\n[bb\nc\n]d", "again: one more line");
+        assert_eq!(ok(Command::SelectLine, "a\nb|"), "a\n[b]");
+        assert_eq!(ok(Command::IndentLines, "|ab"), "    |ab", "the caret stays on its text");
+        assert_eq!(ok(Command::IndentLines, "a|b"), "    a|b");
+        assert_eq!(ok(Command::IndentLines, "[a\nb]"), "[    a\n    b]");
     }
 
     #[test]

@@ -170,7 +170,9 @@ impl HutacaApp {
         self.status_bar(ui);
         self.activity_bar(ui);
         self.sidebar(ui);
-        self.bottom_panel(ui);
+        if self.panel_open {
+            self.bottom_panel(ui);
+        }
         self.central(ui);
         self.popups(&ctx);
         self.toast_view(&ctx);
@@ -182,6 +184,7 @@ impl HutacaApp {
     fn shortcuts(&mut self, ctx: &egui::Context) {
         let popup_open = self.list.is_some()
             || self.quick_open.is_some()
+            || self.palette.is_some()
             || self.confirm_close.is_some()
             || self.prompt.is_some()
             || self.confirm_delete.is_some()
@@ -236,6 +239,44 @@ impl HutacaApp {
             if i.consume_key(Modifiers::NONE, Key::F11) {
                 a.push(Action::StepInto);
             }
+            // Format: Shift+Alt+F (Ctrl+Shift+I on Linux too, as in VS Code).
+            if !in_term
+                && (i.consume_shortcut(&shortcut(Modifiers::ALT | Modifiers::SHIFT, Key::F))
+                    || cfg!(target_os = "linux")
+                        && i.consume_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::I)))
+            {
+                a.push(Action::FormatDocument);
+            }
+            // Before Ctrl+P / Ctrl+G, which also match with Shift held.
+            if (app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::P)))
+                || i.consume_key(Modifiers::NONE, Key::F1)
+            {
+                a.push(Action::CommandPalette);
+            }
+            for (key, activity) in [(Key::E, Activity::Explorer), (Key::D, Activity::Run), (Key::G, Activity::Git)] {
+                if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, key)) {
+                    a.push(Action::ShowActivity(activity));
+                }
+            }
+            if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::B)) {
+                a.push(Action::ToggleSidebar);
+            }
+            if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::J)) {
+                a.push(Action::TogglePanel);
+            }
+            // Tabs: Ctrl+Tab on every platform, as in VS Code; the Shift ones first.
+            if app_keys
+                && (i.consume_shortcut(&shortcut(Modifiers::CTRL | Modifiers::SHIFT, Key::Tab))
+                    || i.consume_shortcut(&shortcut(Modifiers::CTRL, Key::PageUp)))
+            {
+                a.push(Action::PreviousTab);
+            }
+            if app_keys
+                && (i.consume_shortcut(&shortcut(Modifiers::CTRL, Key::Tab))
+                    || i.consume_shortcut(&shortcut(Modifiers::CTRL, Key::PageDown)))
+            {
+                a.push(Action::NextTab);
+            }
             // Before Ctrl+S, which also matches with Alt held.
             if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::ALT, Key::S)) {
                 a.push(Action::SaveAll);
@@ -289,6 +330,7 @@ impl HutacaApp {
             if popup_open && i.consume_key(Modifiers::NONE, Key::Escape) {
                 self.list = None;
                 self.quick_open = None;
+                self.palette = None;
                 self.confirm_close = None;
                 self.prompt = None;
                 self.confirm_delete = None;
@@ -1050,6 +1092,9 @@ impl HutacaApp {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         let Some(d) = self.active_doc() else { return };
+                        if let Some(tool) = self.formatting.get(&d.path) {
+                            item(ui, format!("⟳ {} {tool}…", self.l("Formatting with", "Đang format bằng")), "");
+                        }
                         let family = d.lang.family();
                         let lang = d.lang.name();
                         let (line, col) = (d.cursor.0 + 1, d.cursor.1 + 1);
@@ -1061,6 +1106,17 @@ impl HutacaApp {
                         if let Some((text, ok)) = self.lsp_label(family) {
                             let mark = if ok { "✓" } else { "○" };
                             item(ui, format!("{mark} {text}"), self.l("Language server", "Language server"));
+                        }
+                        let format_tip = match self.settings.format.on_save {
+                            true => self.l("Format on save: on. Click to turn off", "Format khi lưu: bật. Bấm để tắt"),
+                            false => self.l("Format on save: off. Click to turn on", "Format khi lưu: tắt. Bấm để bật"),
+                        };
+                        let format_mark = if self.settings.format.on_save { "{ } ✓" } else { "{ }" };
+                        if hutaca_core::format::Kind::of(d.lang).is_some()
+                            && self.root.is_some()
+                            && item(ui, format_mark.into(), format_tip).clicked()
+                        {
+                            a.push(Action::ToggleFormatOnSave);
                         }
                         item(ui, lang.to_string(), "");
                         item(ui, "UTF-8".into(), "");
@@ -1684,6 +1740,7 @@ impl HutacaApp {
     fn popups(&mut self, ctx: &egui::Context) {
         self.list_popup(ctx);
         self.quick_open_popup(ctx);
+        self.palette_popup(ctx);
         self.confirm_popup(ctx);
         self.quit_popup(ctx);
         self.prompt_popup(ctx);
@@ -1990,6 +2047,76 @@ impl HutacaApp {
         }
         if close {
             self.quick_open = None;
+        }
+    }
+
+    /// Ctrl+Shift+P: every command, its shortcut beside it; type to filter.
+    fn palette_popup(&mut self, ctx: &egui::Context) {
+        let Some(query) = self.palette.as_ref().map(|p| p.query.clone()) else { return };
+        let matches = self.palette_matches(&query);
+        let Some(p) = &mut self.palette else { return };
+        let (mut pick, mut moved) = (None, false);
+        ctx.input_mut(|i| {
+            if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                p.selected = (p.selected + 1).min(matches.len().saturating_sub(1));
+                moved = true;
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                p.selected = p.selected.saturating_sub(1);
+                moved = true;
+            }
+            if i.consume_key(Modifiers::NONE, Key::Enter) {
+                pick = Some(p.selected);
+            }
+        });
+        let (hint, none) = match self.lang {
+            Lang::Vi => ("Gõ tên lệnh…", "Không có lệnh nào khớp"),
+            Lang::En => ("Type a command…", "No matching commands"),
+        };
+        let modal = egui::Modal::new(Id::unique("command-palette")).show(ctx, |ui| {
+            ui.set_width(620.0);
+            let r = ui.add(
+                TextEdit::singleline(&mut p.query)
+                    .hint_text(hint)
+                    .desired_width(f32::INFINITY)
+                    .margin(Margin::symmetric(10, 7))
+                    .font(egui::FontId::proportional(14.0)),
+            );
+            r.request_focus();
+            if r.changed() {
+                p.selected = 0;
+            }
+            ui.add_space(4.0);
+            if matches.is_empty() {
+                ui.label(RichText::new(none).color(theme::TEXT_FAINT));
+            }
+            ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (k, c) in matches.iter().enumerate() {
+                    let selected = k == p.selected;
+                    let resp = row(ui, ("palette", k), selected, |ui| {
+                        ui.add(Label::new(RichText::new(&c.label).color(theme::TEXT)).truncate().selectable(false));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add(
+                                Label::new(mono(&c.keys, theme::TEXT_FAINT).size(theme::FS_SMALL)).selectable(false),
+                            );
+                        });
+                    });
+                    if selected && moved {
+                        resp.scroll_to_me(None);
+                    }
+                    if resp.clicked() {
+                        pick = Some(k);
+                    }
+                }
+            });
+        });
+        let close = modal.should_close() || pick.is_some();
+        if let Some(c) = pick.and_then(|k| matches.into_iter().nth(k)) {
+            self.actions.push(c.action);
+        }
+        if close {
+            self.palette = None;
         }
     }
 

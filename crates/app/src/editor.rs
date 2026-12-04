@@ -39,6 +39,8 @@ pub struct Document {
     /// Frames left to keep asking for the keyboard after a jump: a dialog
     /// that just closed (Go to line, New file) can still hold it for a frame.
     focus_frames: u8,
+    /// A line command from outside the editor (the command palette), run next frame.
+    pub pending_command: Option<Command>,
     /// One level of indentation in this file (`"\t"` or spaces), for Tab and Enter.
     pub indent: String,
     /// The file on disk changed (or went away) while this tab had unsaved edits.
@@ -110,6 +112,7 @@ impl Document {
             goto: None,
             goto_select: None,
             focus_frames: 0,
+            pending_command: None,
             cache: Cache::default(),
         }
     }
@@ -353,6 +356,11 @@ fn command_for(key: egui::Key, modifiers: egui::Modifiers) -> Option<Command> {
         (M::ALT, Key::ArrowDown, Command::MoveDown),
         (M::COMMAND | M::SHIFT, Key::K, Command::DeleteLines),
         (M::COMMAND, Key::Slash, Command::ToggleComment),
+        (M::COMMAND | M::SHIFT, Key::Enter, Command::InsertLineAbove),
+        (M::COMMAND, Key::Enter, Command::InsertLineBelow),
+        (M::COMMAND, Key::L, Command::SelectLine),
+        (M::COMMAND, Key::CloseBracket, Command::IndentLines),
+        (M::COMMAND, Key::OpenBracket, Command::Outdent),
         (M::SHIFT, Key::Tab, Command::Outdent),
         (M::NONE, Key::Tab, Command::Indent),
         (M::NONE, Key::Enter, Command::Newline),
@@ -400,7 +408,12 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
     // Line commands (Tab over a selection, Enter keeping the indentation,
     // Ctrl+/, Alt+↑/↓…): taken from the input before the TextEdit sees it.
     let mut commanded = false;
-    let commands = if ui.memory(|m| m.has_focus(id)) { ui.input_mut(take_commands) } else { Vec::new() };
+    let mut commands = if ui.memory(|m| m.has_focus(id)) { ui.input_mut(take_commands) } else { Vec::new() };
+    if let Some(command) = doc.pending_command.take() {
+        commands.push(command);
+        doc.focus_frames = 3;
+        ui.ctx().memory_mut(|m| m.request_focus(id));
+    }
     if !commands.is_empty() {
         let mut st = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
         let mut selection =
@@ -677,6 +690,15 @@ mod tests {
         frame(&ctx, &mut d, &[(Key::Slash, M::COMMAND)]);
         assert_eq!(d.text, "\nif (x) {\n    // a();\n\n}\n");
         assert_eq!(d.revision, 6, "one revision per frame that edited");
+        frame(&ctx, &mut d, &[(Key::Enter, M::COMMAND | M::SHIFT)]);
+        assert_eq!(d.text, "\nif (x) {\n    \n    // a();\n\n}\n", "Ctrl+Shift+Enter: a line above");
+        frame(&ctx, &mut d, &[(Key::CloseBracket, M::COMMAND)]);
+        assert_eq!(d.text, "\nif (x) {\n        \n    // a();\n\n}\n", "Ctrl+]");
+        frame(&ctx, &mut d, &[(Key::Enter, M::COMMAND)]);
+        assert_eq!(d.text, "\nif (x) {\n        \n        \n    // a();\n\n}\n", "Ctrl+Enter: a line below");
+        d.pending_command = Some(Command::DeleteLines);
+        frame(&ctx, &mut d, &[]);
+        assert_eq!(d.text, "\nif (x) {\n        \n    // a();\n\n}\n", "a command from the palette");
     }
 
     #[test]

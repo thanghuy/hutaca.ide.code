@@ -302,7 +302,8 @@ impl LspClient {
                     "references": {},
                     "callHierarchy": {"dynamicRegistration": false},
                     "publishDiagnostics": {"relatedInformation": false},
-                    "hover": {"contentFormat": ["plaintext", "markdown"]}
+                    "hover": {"contentFormat": ["plaintext", "markdown"]},
+                    "formatting": {"dynamicRegistration": false}
                 }
             }
         });
@@ -318,6 +319,66 @@ impl LspClient {
     pub fn supports_call_hierarchy(&self) -> bool {
         let caps = self.capabilities.lock().unwrap();
         caps.get("callHierarchyProvider").is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
+    }
+
+    pub fn supports_formatting(&self) -> bool {
+        let caps = self.capabilities.lock().unwrap();
+        caps.get("documentFormattingProvider").is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
+    }
+
+    /// `text` (the open document, in sync with the server) formatted by the
+    /// server: `textDocument/formatting`, its edits applied.
+    pub fn format(
+        &self,
+        path: &Path,
+        text: &str,
+        tab_size: usize,
+        insert_spaces: bool,
+        timeout: Duration,
+    ) -> Result<String, LspError> {
+        let options = json!({
+            "tabSize": tab_size, "insertSpaces": insert_spaces,
+            "trimTrailingWhitespace": true, "insertFinalNewline": true, "trimFinalNewlines": true
+        });
+        let result = self.request(
+            "textDocument/formatting",
+            json!({"textDocument": {"uri": path_to_uri(path)}, "options": options}),
+            timeout,
+        )?;
+        let index = hutaca_core::LineIndex::new(text);
+        let offset = |pos: &Value| -> Option<usize> {
+            let line = pos.get("line")?.as_u64()? as usize;
+            let character = pos.get("character")?.as_u64()? as usize;
+            if line >= index.line_count() {
+                return Some(text.len());
+            }
+            let range = index.line_range(text, line);
+            let column = self.column_in(&text[range.clone()], character);
+            Some(index.offset(text, line, column))
+        };
+        let mut edits: Vec<(usize, usize, &str)> = result
+            .as_array()
+            .map(|a| a.as_slice())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|e| {
+                let start = offset(e.pointer("/range/start")?)?;
+                let end = offset(e.pointer("/range/end")?)?;
+                Some((start, end.max(start), e.get("newText")?.as_str()?))
+            })
+            .collect();
+        // From the end, so earlier offsets stay right.
+        edits.sort_by_key(|e| std::cmp::Reverse((e.0, e.1)));
+        let mut out = text.to_string();
+        let mut limit = out.len();
+        for (start, end, new_text) in edits {
+            if end > limit {
+                continue; // overlapping edits: not allowed by LSP, skip rather than corrupt
+            }
+            out.replace_range(start..end, new_text);
+            limit = start;
+        }
+        Ok(out)
     }
 
     fn column_out(&self, line_text: &str, column: usize) -> usize {
@@ -692,6 +753,42 @@ mod tests {
         client.shutdown();
         server.join().unwrap();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn formatting_applies_the_edits() {
+        let (client, _events, server) = fake_server(|recv, send| {
+            let init = recv();
+            assert_eq!(init["params"]["capabilities"]["textDocument"]["formatting"]["dynamicRegistration"], false);
+            send(
+                json!({"jsonrpc": "2.0", "id": init["id"], "result": {"capabilities": {"documentFormattingProvider": true}}}),
+            );
+            assert_eq!(recv()["method"], "initialized");
+            let f = recv();
+            assert_eq!(f["method"], "textDocument/formatting");
+            assert_eq!(
+                f["params"]["options"],
+                json!({"tabSize": 2, "insertSpaces": true,
+                "trimTrailingWhitespace": true, "insertFinalNewline": true, "trimFinalNewlines": true})
+            );
+            // "đặt" is 3 UTF-16 units: `{` on line 0 is at UTF-16 10.
+            let edit = |l0: u32, c0: u32, l1: u32, c1: u32, t: &str| json!({"range": {"start": {"line": l0, "character": c0}, "end": {"line": l1, "character": c1}}, "newText": t});
+            send(json!({"jsonrpc": "2.0", "id": f["id"], "result": [
+                edit(1, 0, 1, 0, "  "),
+                edit(0, 10, 0, 10, " "),
+                edit(2, 1, 9, 0, "\n"),
+            ]}));
+            let shutdown = recv();
+            send(json!({"jsonrpc": "2.0", "id": shutdown["id"], "result": null}));
+            assert_eq!(recv()["method"], "exit");
+        });
+        client.initialize(Duration::from_secs(5)).unwrap();
+        assert!(client.supports_formatting());
+        let text = "if (đặt) {\nx();\n}";
+        let out = client.format(Path::new("/a.ts"), text, 2, true, Duration::from_secs(5)).unwrap();
+        assert_eq!(out, "if (đặt) { \n  x();\n}\n");
+        client.shutdown();
+        server.join().unwrap();
     }
 
     #[test]

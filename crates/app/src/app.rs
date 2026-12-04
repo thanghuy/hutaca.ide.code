@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use hutaca_core::callers::{self, CallSite};
 use hutaca_core::config::{self, ConfigSource};
+use hutaca_core::edit::Command;
+use hutaca_core::format::{self, Finder, Formatter, Pick, Settings};
 use hutaca_core::git::GitStatus;
 use hutaca_core::lang::Family;
 use hutaca_core::search::SearchHit;
@@ -188,14 +190,44 @@ pub enum LspSlot {
 
 /// Results from worker threads.
 pub enum Job {
-    Scanned { root: PathBuf, scan: workspace::Scan },
-    LspStarted { family: Family, result: Result<Arc<LspClient>, String> },
-    List { kind: ListKind, symbol: String, result: Result<Vec<CallSite>, String>, via: &'static str },
-    Search { query: String, hits: Vec<SearchHit> },
+    Scanned {
+        root: PathBuf,
+        scan: workspace::Scan,
+    },
+    LspStarted {
+        family: Family,
+        result: Result<Arc<LspClient>, String>,
+    },
+    List {
+        kind: ListKind,
+        symbol: String,
+        result: Result<Vec<CallSite>, String>,
+        via: &'static str,
+    },
+    Search {
+        query: String,
+        hits: Vec<SearchHit>,
+    },
     Git(Option<GitStatus>),
-    DebugStarted { name: String, result: Result<DebugSession, String> },
-    Frames { result: Result<Vec<StackFrame>, String> },
-    Variables { path: Vec<usize>, result: Result<Vec<Variable>, String> },
+    DebugStarted {
+        name: String,
+        result: Result<DebugSession, String>,
+    },
+    Frames {
+        result: Result<Vec<StackFrame>, String>,
+    },
+    Variables {
+        path: Vec<usize>,
+        result: Result<Vec<Variable>, String>,
+    },
+    /// A formatter's output for the text of `path` at `revision`.
+    Formatted {
+        path: PathBuf,
+        revision: u64,
+        result: Result<String, String>,
+        tool: &'static str,
+        then_save: bool,
+    },
 }
 
 /// What the UI asked for during a frame.
@@ -271,6 +303,47 @@ pub enum Action {
     /// Tab `i`'s file changed on disk: take the disk's text, or write ours over it.
     ReloadFromDisk(usize),
     OverwriteDisk(usize),
+    /// Format the active file (Shift+Alt+F).
+    FormatDocument,
+    ToggleFormatOnSave,
+    /// Write the standard .editorconfig / .prettierrc.json / settings that are missing.
+    CreateFormatConfig,
+    /// Open .hutaca/settings.toml (written first when missing).
+    EditSettings,
+    /// The command palette (Ctrl+Shift+P, F1).
+    CommandPalette,
+    ToggleSidebar,
+    TogglePanel,
+    ShowActivity(Activity),
+    NextTab,
+    PreviousTab,
+    /// A line command on the active editor (from the palette).
+    EditorCommand(Command),
+}
+
+/// A row of the command palette.
+pub struct PaletteCommand {
+    pub label: String,
+    /// The shortcut as the user's platform writes it ("Ctrl+Shift+P", "⇧⌘P"), or "".
+    pub keys: String,
+    pub action: Action,
+}
+
+/// A shortcut for the palette. `Mod` is Ctrl, or ⌘ on a Mac; `Ctrl` stays Ctrl.
+pub fn key_label(keys: &str) -> String {
+    if keys.is_empty() || !cfg!(target_os = "macos") {
+        return keys.replace("Mod+", "Ctrl+");
+    }
+    // macOS order: ⌃ ⌥ ⇧ ⌘, then the key.
+    let parts: Vec<&str> = keys.split('+').collect();
+    let (mods, key) = parts.split_at(parts.len() - 1);
+    let mut out = String::new();
+    for (name, sign) in [("Ctrl", "⌃"), ("Alt", "⌥"), ("Shift", "⇧"), ("Mod", "⌘")] {
+        if mods.contains(&name) {
+            out.push_str(sign);
+        }
+    }
+    out + key[0]
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -314,6 +387,17 @@ pub struct HutacaApp {
     pub breakpoints: BTreeMap<PathBuf, BTreeSet<usize>>,
     pub list: Option<ListPopup>,
     pub quick_open: Option<QuickOpen>,
+    /// The command palette, while it's open.
+    pub palette: Option<QuickOpen>,
+    /// `.hutaca/settings.toml`, and why it couldn't be read.
+    pub settings: Settings,
+    pub settings_error: Option<String>,
+    /// Files being formatted, with the tool (shown in the status bar).
+    pub formatting: BTreeMap<PathBuf, &'static str>,
+    /// "No formatter installed" was said once already while formatting on save.
+    format_hint_shown: bool,
+    /// The bottom panel (Output, Terminal, Problems) is shown.
+    pub panel_open: bool,
     pub confirm_close: Option<usize>,
     /// The window was asked to close with unsaved files.
     pub confirm_quit: bool,
@@ -407,6 +491,12 @@ impl HutacaApp {
             breakpoints: BTreeMap::new(),
             list: None,
             quick_open: None,
+            palette: None,
+            settings: Settings::default(),
+            settings_error: None,
+            formatting: BTreeMap::new(),
+            format_hint_shown: false,
+            panel_open: true,
             confirm_close: None,
             confirm_quit: false,
             allow_close: false,
@@ -543,6 +633,15 @@ impl HutacaApp {
             .unwrap_or(0)
             .min(self.configs.len().saturating_sub(1));
         self.files = files;
+        let (settings, error) = match format::load_settings(root) {
+            Ok(s) => (s, None),
+            Err(e) => (Settings::default(), Some(e)),
+        };
+        if error.is_some() && error != self.settings_error {
+            self.toast(error.clone().unwrap_or_default());
+        }
+        self.settings = settings;
+        self.settings_error = error;
     }
 
     pub fn rescan(&self) {
@@ -617,7 +716,9 @@ impl HutacaApp {
     pub fn save_all(&mut self) {
         let (mut saved, mut failed) = (0, None);
         for i in 0..self.docs.len() {
-            if self.docs[i].is_dirty() {
+            if self.docs[i].is_dirty() && self.formats_on_save(i) {
+                self.format_doc(i, true); // saves when done
+            } else if self.docs[i].is_dirty() {
                 match self.write_doc(i, false) {
                     Ok(()) => saved += 1,
                     Err(e) => failed = Some(e),
@@ -654,6 +755,7 @@ impl HutacaApp {
         }
         if recreated
             || path.ends_with(config::LAUNCH_FILE)
+            || path.ends_with(format::SETTINGS_FILE)
             || path.file_name().is_some_and(|n| n == "package.json" || n.to_string_lossy().ends_with(".csproj"))
         {
             self.rescan();
@@ -679,7 +781,7 @@ impl HutacaApp {
     fn reload_doc(&mut self, i: usize, text: String) {
         let old = self.docs[i].reload(text);
         let path = self.docs[i].path.clone();
-        self.shift_breakpoints(&path, &old);
+        self.remap_breakpoints(&path, &old);
         if let Some(c) = self.lsp_client(self.docs[i].lang.family()) {
             self.flush_lsp(i, &c);
         }
@@ -698,7 +800,303 @@ impl HutacaApp {
     fn edit_doc(&mut self, i: usize, text: String) {
         let old = self.docs[i].set_text(text);
         let path = self.docs[i].path.clone();
-        self.shift_breakpoints(&path, &old);
+        self.remap_breakpoints(&path, &old);
+    }
+
+    // ----- Formatting ----------------------------------------------------------
+
+    /// Ctrl+S: formats first when the settings say so.
+    pub fn save_or_format(&mut self, i: usize) {
+        if self.formats_on_save(i) {
+            self.format_doc(i, true);
+        } else {
+            self.save(i, false);
+        }
+    }
+
+    fn formats_on_save(&self, i: usize) -> bool {
+        self.settings.format.on_save && self.docs.get(i).is_some_and(|d| format::Kind::of(d.lang).is_some())
+    }
+
+    /// Formats tab `i` with the project's formatter, in the background; the
+    /// result lands in [`Job::Formatted`]. `then_save`: save afterwards, even
+    /// when formatting fails.
+    pub fn format_doc(&mut self, i: usize, then_save: bool) {
+        let Some(doc) = self.docs.get(i) else { return };
+        let path = doc.path.clone();
+        if self.formatting.contains_key(&path) {
+            return;
+        }
+        let root = self.root.clone().or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
+        let client = self.lsp_client(doc.lang.family());
+        let lsp_can = client.as_ref().is_some_and(|c| c.supports_formatting());
+        let which = hutaca_core::util::which;
+        let picked = format::pick(&path, &self.settings.format, lsp_can, &Finder { root: &root, which: &which });
+        let formatter = match picked {
+            Pick::Use(f) => f,
+            Pick::Missing(hint) if then_save => {
+                if !self.format_hint_shown {
+                    self.format_hint_shown = true;
+                    let msg = self.l("Not formatted, nothing installed: {h}", "Chưa format được, chưa cài: {h}");
+                    self.toast(msg.replace("{h}", hint));
+                }
+                self.save(i, false);
+                return;
+            }
+            Pick::Missing(hint) => {
+                let msg = self.l("No formatter installed. Install {h}", "Chưa cài công cụ format. Cài {h}");
+                self.toast(msg.replace("{h}", hint));
+                return;
+            }
+            _ if then_save => {
+                self.save(i, false);
+                return;
+            }
+            Pick::Off => {
+                let msg =
+                    self.l("Formatting is off for this kind of file ({f})", "Format đang tắt cho loại file này ({f})");
+                self.toast(msg.replace("{f}", format::SETTINGS_FILE));
+                return;
+            }
+            Pick::Unsupported => {
+                let msg = self.l("Hutaca doesn't format {f} files", "Hutaca không format file {f}");
+                self.toast(msg.replace("{f}", self.docs[i].lang.name()));
+                return;
+            }
+        };
+        let (revision, text, tool) = (doc.revision, doc.text.clone(), formatter.name());
+        let (tab_size, spaces) = match doc.indent.as_str() {
+            "\t" => (4, false),
+            unit => (unit.len(), true),
+        };
+        self.formatting.insert(path.clone(), tool);
+        match (formatter, client) {
+            (Formatter::Lsp, Some(c)) => {
+                self.flush_lsp(i, &c);
+                self.spawn_job(move || {
+                    let result = c.format(&path, &text, tab_size, spaces, Duration::from_secs(10));
+                    Job::Formatted { path, revision, result: result.map_err(|e| e.to_string()), tool, then_save }
+                });
+            }
+            (formatter, _) => self.spawn_job(move || {
+                let result = hutaca_runner::format::run(&formatter, &path, &root, &text);
+                Job::Formatted { path, revision, result, tool, then_save }
+            }),
+        }
+    }
+
+    fn formatted(&mut self, path: PathBuf, revision: u64, result: Result<String, String>, tool: &str, then_save: bool) {
+        self.formatting.remove(&path);
+        let Some(i) = self.docs.iter().position(|d| d.path == path) else { return };
+        let name = self.docs[i].file_name();
+        let message: Option<String> = match result {
+            // Typed on while it ran: the result is out of date.
+            Ok(_) if self.docs[i].revision != revision => Some(
+                self.l("{f} changed while formatting: run it again", "{f} vừa sửa trong lúc format: chạy lại").into(),
+            ),
+            Ok(text) if text != self.docs[i].text => {
+                self.apply_format(i, text);
+                (!then_save).then(|| self.l("Formatted {f} with {t}", "Đã format {f} bằng {t}").into())
+            }
+            Ok(_) => (!then_save).then(|| self.l("{f} is already formatted ({t})", "{f} đã đúng format ({t})").into()),
+            Err(e) => Some(self.l("{t} couldn't format {f}: {e}", "{t} không format được {f}: {e}").replace("{e}", &e)),
+        };
+        if then_save {
+            self.save(i, false);
+        }
+        // After "Saved": a problem is worth more than the confirmation.
+        if let Some(m) = message {
+            self.toast(m.replace("{f}", &name).replace("{t}", tool));
+        }
+    }
+
+    /// One edit; breakpoints and the cursor follow their lines.
+    fn apply_format(&mut self, i: usize, text: String) {
+        let mapper = hutaca_core::text::LineMapper::new(&self.docs[i].text, &text);
+        let (line, column) = self.docs[i].cursor;
+        self.docs[i].set_text(text);
+        let path = self.docs[i].path.clone();
+        if let Some(set) = self.breakpoints.get(&path) {
+            let moved: BTreeSet<usize> = set.iter().map(|&l| mapper.map(l)).collect();
+            if &moved != set {
+                self.breakpoints.insert(path.clone(), moved.clone());
+                if let Some(s) = self.debug.as_ref().and_then(|d| d.session.clone()) {
+                    std::thread::spawn(move || s.set_breakpoints(&path, moved.into_iter().collect()));
+                }
+            }
+        }
+        if self.active == Some(i) {
+            self.docs[i].goto = Some((mapper.map(line), column));
+        }
+    }
+
+    pub fn toggle_format_on_save(&mut self) {
+        let Some(root) = self.root.clone() else { return };
+        if let Some(e) = self.settings_error.clone() {
+            self.toast(e);
+            return;
+        }
+        self.settings.format.on_save = !self.settings.format.on_save;
+        match format::save_settings(&root, &self.settings) {
+            Ok(_) => {
+                let msg = match self.settings.format.on_save {
+                    true => self.l("Format on save: on", "Format khi lưu: bật"),
+                    false => self.l("Format on save: off", "Format khi lưu: tắt"),
+                };
+                self.toast(msg);
+            }
+            Err(e) => {
+                self.settings.format.on_save = !self.settings.format.on_save;
+                self.toast(format!("{}: {e}", format::SETTINGS_FILE));
+            }
+        }
+    }
+
+    /// Writes the standard configuration files the workspace doesn't have yet.
+    pub fn create_format_config(&mut self) {
+        let Some(root) = self.root.clone() else { return };
+        match format::write_standard_configs(&root, &self.files) {
+            Ok((written, kept)) => {
+                let mut msg = if written.is_empty() {
+                    self.l("Nothing written", "Không ghi file nào").to_string()
+                } else {
+                    format!("{} {}", self.l("Created", "Đã tạo"), written.join(", "))
+                };
+                if !kept.is_empty() {
+                    msg += &format!("; {} {}", self.l("kept", "giữ nguyên"), kept.join(", "));
+                }
+                self.toast(msg);
+                self.rescan();
+                self.refresh_git();
+            }
+            Err(e) => self.toast(e.to_string()),
+        }
+    }
+
+    pub fn edit_settings(&mut self) {
+        let Some(root) = self.root.clone() else { return };
+        let path = root.join(format::SETTINGS_FILE);
+        if !path.exists()
+            && let Err(e) = format::save_settings(&root, &self.settings)
+        {
+            self.toast(e.to_string());
+            return;
+        }
+        self.open_file(&path, None);
+        self.rescan();
+    }
+
+    /// Every command the palette offers, the shortcut beside it.
+    pub fn palette_commands(&self) -> Vec<PaletteCommand> {
+        use Action as A;
+        let doc = self.active_doc();
+        let on_save =
+            if self.settings.format.on_save { self.l("on", "đang bật") } else { self.l("off", "đang tắt") };
+        let mut rows: Vec<(String, &str, Action)> = Vec::new();
+        let mut add = |en: &str, vi: &str, keys: &'static str, action: Action| {
+            rows.push((self.l(en, vi).to_string(), keys, action));
+        };
+        if let Some(d) = doc {
+            add("Format Document", "Format file", "Shift+Alt+F", A::FormatDocument);
+            add("Save", "Lưu", "Mod+S", A::SaveActive);
+            if let Some(t) = self.active {
+                add("Close Tab", "Đóng tab", "Mod+W", A::CloseTab(t));
+            }
+            add("Go to Line…", "Đi tới dòng…", "Ctrl+G", A::GoToLine);
+            add("Find", "Tìm trong file", "Mod+F", A::Find);
+            let replace = if cfg!(target_os = "macos") { "Alt+Mod+F" } else { "Ctrl+H" };
+            add("Replace", "Thay thế", replace, A::FindReplace);
+            add("Go to Definition", "Đi tới định nghĩa", "F12", A::GoToDefinition);
+            add("Show Callers", "Xem nơi gọi", "Ctrl+F12", A::ShowCallers);
+            add("Toggle Breakpoint", "Bật/tắt breakpoint", "F9", A::ToggleBreakpoint(d.path.clone(), d.cursor.0));
+            for (en, vi, keys, c) in [
+                ("Toggle Line Comment", "Comment / bỏ comment dòng", "Mod+/", Command::ToggleComment),
+                ("Move Line Up", "Chuyển dòng lên", "Alt+↑", Command::MoveUp),
+                ("Move Line Down", "Chuyển dòng xuống", "Alt+↓", Command::MoveDown),
+                ("Copy Line Up", "Nhân đôi dòng lên", "Shift+Alt+↑", Command::DuplicateUp),
+                ("Copy Line Down", "Nhân đôi dòng xuống", "Shift+Alt+↓", Command::DuplicateDown),
+                ("Delete Line", "Xoá dòng", "Mod+Shift+K", Command::DeleteLines),
+                ("Insert Line Below", "Chèn dòng bên dưới", "Mod+Enter", Command::InsertLineBelow),
+                ("Insert Line Above", "Chèn dòng bên trên", "Mod+Shift+Enter", Command::InsertLineAbove),
+                ("Select Line", "Chọn dòng", "Mod+L", Command::SelectLine),
+                ("Indent Line", "Thụt lề", "Mod+]", Command::IndentLines),
+                ("Outdent Line", "Bớt thụt lề", "Mod+[", Command::Outdent),
+            ] {
+                add(en, vi, keys, A::EditorCommand(c));
+            }
+        }
+        if self.docs.len() > 1 {
+            add("Next Tab", "Tab sau", "Ctrl+Tab", A::NextTab);
+            add("Previous Tab", "Tab trước", "Ctrl+Shift+Tab", A::PreviousTab);
+        }
+        if self.docs.iter().any(Document::is_dirty) {
+            add("Save All", "Lưu tất cả", "Mod+Alt+S", A::SaveAll);
+        }
+        if self.root.is_some() {
+            let label = (format!("Toggle Format on Save ({on_save})"), format!("Bật/tắt format khi lưu ({on_save})"));
+            add(&label.0, &label.1, "", A::ToggleFormatOnSave);
+            add(
+                "Create Standard Format Config (.editorconfig, .prettierrc.json)",
+                "Tạo cấu hình format chuẩn (.editorconfig, .prettierrc.json)",
+                "",
+                A::CreateFormatConfig,
+            );
+            add("Open Settings (.hutaca/settings.toml)", "Mở cài đặt (.hutaca/settings.toml)", "", A::EditSettings);
+            add("Go to File…", "Mở file…", "Mod+P", A::QuickOpen);
+            add("Search in Files", "Tìm trong workspace", "Mod+Shift+F", A::ShowActivity(Activity::Search));
+            add("Run", "Chạy", "Ctrl+F5", A::Run(self.selected_config));
+            add("Start Debugging", "Bắt đầu debug", "F5", A::Debug(self.selected_config));
+            add("Edit launch.json", "Sửa launch.json", "", A::EditLaunchFile);
+            add("Reload Workspace", "Tải lại workspace", "", A::Reload);
+        }
+        if !self.procs.is_empty() || self.debug.is_some() {
+            add("Stop All", "Dừng tất cả", "Shift+F5", A::StopAll);
+        }
+        if self.debug.as_ref().is_some_and(|d| d.stopped.is_some()) {
+            add("Continue", "Tiếp tục", "F5", A::Continue);
+            add("Step Over", "Bước qua", "F10", A::StepOver);
+            add("Step Into", "Bước vào", "F11", A::StepInto);
+            add("Step Out", "Bước ra", "Shift+F11", A::StepOut);
+        }
+        add("Toggle Side Bar", "Ẩn/hiện khung bên", "Mod+B", A::ToggleSidebar);
+        add("Toggle Panel", "Ẩn/hiện khung dưới", "Mod+J", A::TogglePanel);
+        add("Show Explorer", "Mở Explorer", "Mod+Shift+E", A::ShowActivity(Activity::Explorer));
+        add("Show Run and Debug", "Mở Chạy & Debug", "Mod+Shift+D", A::ShowActivity(Activity::Run));
+        add("Show Source Control", "Mở Git", "Mod+Shift+G", A::ShowActivity(Activity::Git));
+        add("Show Terminal", "Mở Terminal", "Ctrl+`", A::ShowBottom(BottomTab::Terminal));
+        add("New Terminal", "Terminal mới", "", A::NewTerminal);
+        add("Show Problems", "Mở Problems", "", A::ShowBottom(BottomTab::Problems));
+        add("Open Folder…", "Mở thư mục…", "Mod+O", A::OpenFolderDialog);
+        match self.lang {
+            Lang::En => add("Language: Tiếng Việt", "", "", A::SetLang(Lang::Vi)),
+            Lang::Vi => add("", "Ngôn ngữ: English", "", A::SetLang(Lang::En)),
+        }
+        rows.into_iter().map(|(label, keys, action)| PaletteCommand { label, keys: key_label(keys), action }).collect()
+    }
+
+    /// The palette's rows for what was typed, best first.
+    pub fn palette_matches(&self, query: &str) -> Vec<PaletteCommand> {
+        let mut scored: Vec<(i64, usize, PaletteCommand)> = self
+            .palette_commands()
+            .into_iter()
+            .enumerate()
+            .filter_map(|(k, c)| {
+                hutaca_core::search::fuzzy_score(&c.label.replace(['/', '\\'], " "), query.trim()).map(|s| (s, k, c))
+            })
+            .collect();
+        if !query.trim().is_empty() {
+            scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        }
+        scored.into_iter().map(|(_, _, c)| c).collect()
+    }
+
+    fn switch_tab(&mut self, forward: bool) {
+        let n = self.docs.len();
+        if let Some(a) = self.active.filter(|_| n > 1) {
+            self.active = Some(if forward { (a + 1) % n } else { (a + n - 1) % n });
+            let d = &mut self.docs[self.active.unwrap_or(0)];
+            d.goto = Some(d.cursor);
+        }
     }
 
     pub fn close_tab(&mut self, i: usize, force: bool) {
@@ -1495,11 +1893,21 @@ impl HutacaApp {
         }
     }
 
-    /// Moves the file's breakpoints with the lines they were on.
+    /// Moves the file's breakpoints with the lines they were on, after an
+    /// edit in one place (typing, a line command).
     pub fn shift_breakpoints(&mut self, path: &Path, old: &str) {
+        self.move_breakpoints(path, old, hutaca_core::text::shift_lines);
+    }
+
+    /// Same, after changes all over the file (format, reload, replace all).
+    fn remap_breakpoints(&mut self, path: &Path, old: &str) {
+        self.move_breakpoints(path, old, hutaca_core::text::map_lines);
+    }
+
+    fn move_breakpoints(&mut self, path: &Path, old: &str, map: fn(&str, &str, &BTreeSet<usize>) -> BTreeSet<usize>) {
         let Some(set) = self.breakpoints.get(path) else { return };
         let Some(doc) = self.docs.iter().find(|d| d.path == path) else { return };
-        let moved = hutaca_core::text::shift_lines(old, &doc.text, set);
+        let moved = map(old, &doc.text, set);
         if &moved == set {
             return;
         }
@@ -1679,6 +2087,9 @@ impl HutacaApp {
                 }
                 Err(e) => self.error("debug", e),
             },
+            Job::Formatted { path, revision, result, tool, then_save } => {
+                self.formatted(path, revision, result, tool, then_save);
+            }
             Job::Variables { path, result } => {
                 let Some(d) = &mut self.debug else { return };
                 let vars = match result {
@@ -1845,10 +2256,15 @@ impl HutacaApp {
                 self.active_terminal = i.min(self.terminals.len().saturating_sub(1));
                 self.focus_terminal = true;
             }
-            Action::SaveActive => self.save_active(),
+            Action::SaveActive => {
+                if let Some(i) = self.active {
+                    self.save_or_format(i);
+                }
+            }
             Action::QuickOpen => self.quick_open = Some(QuickOpen { query: String::new(), selected: 0 }),
             Action::ShowBottom(tab) => {
                 self.bottom_tab = tab;
+                self.panel_open = true;
                 if tab == BottomTab::Terminal {
                     if self.terminals.is_empty() {
                         self.new_terminal();
@@ -1884,6 +2300,29 @@ impl HutacaApp {
             }
             Action::ReloadFromDisk(i) => self.reload_from_disk(i),
             Action::OverwriteDisk(i) => self.save(i, true),
+            Action::FormatDocument => {
+                if let Some(i) = self.active {
+                    self.format_doc(i, false);
+                }
+            }
+            Action::ToggleFormatOnSave => self.toggle_format_on_save(),
+            Action::CreateFormatConfig => self.create_format_config(),
+            Action::EditSettings => self.edit_settings(),
+            Action::CommandPalette => self.palette = Some(QuickOpen { query: String::new(), selected: 0 }),
+            Action::ToggleSidebar => self.sidebar_open = !self.sidebar_open,
+            Action::TogglePanel => self.panel_open = !self.panel_open,
+            Action::ShowActivity(activity) => {
+                self.activity = activity;
+                self.sidebar_open = true;
+                self.focus_search = activity == Activity::Search;
+            }
+            Action::NextTab => self.switch_tab(true),
+            Action::PreviousTab => self.switch_tab(false),
+            Action::EditorCommand(c) => {
+                if let Some(d) = self.active.and_then(|i| self.docs.get_mut(i)) {
+                    d.pending_command = Some(c);
+                }
+            }
         }
     }
 
@@ -2506,6 +2945,134 @@ mod tests {
         assert_eq!(parse_line_col("0"), Some((0, 0)));
         assert_eq!(parse_line_col("x"), None);
         assert_eq!(parse_line_col(""), None);
+    }
+
+    /// A workspace whose `prettier` (a shell script) adds a first line and
+    /// re-indents every line by two spaces.
+    #[cfg(unix)]
+    fn with_fake_prettier(files: &[(&str, &str)]) -> (tempfile::TempDir, HutacaApp) {
+        use std::os::unix::fs::PermissionsExt;
+        let script = ("node_modules/.bin/prettier", "#!/bin/sh\necho '// formatted'\nsed 's/^[[:space:]]*/  /'\n");
+        let (dir, mut app) = scratch(&[files, &[script]].concat());
+        let bin = dir.path().join(script.0);
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        app.lsp.insert(Family::Web, LspSlot::Missing); // no language server in the way
+        (dir, app)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn format_keeps_breakpoints_and_formats_on_save() {
+        let (_dir, mut app) = with_fake_prettier(&[("a.ts", "a();\n\tb();\nc();\n")]);
+        let (root, file) = (root(&app), root(&app).join("a.ts"));
+        app.open_file(&file, None);
+        let path = app.docs[0].path.clone();
+        app.toggle_breakpoint(path.clone(), 1);
+        app.docs[0].cursor = (1, 3);
+        app.apply(Action::FormatDocument);
+        assert_eq!(app.formatting.get(&path), Some(&"Prettier"));
+        wait(&mut app, |a| a.formatting.is_empty());
+        assert_eq!(app.docs[0].text, "// formatted\n  a();\n  b();\n  c();\n");
+        assert_eq!(app.breakpoints[&path], BTreeSet::from([2]), "the breakpoint follows b()");
+        assert_eq!(app.docs[0].goto, Some((2, 3)), "so does the cursor");
+        assert!(app.docs[0].is_dirty(), "formatting doesn't save");
+        assert!(app.status.as_ref().unwrap().0.contains("Formatted a.ts with Prettier"));
+
+        // Typed while the formatter ran: its output is dropped.
+        app.apply(Action::FormatDocument);
+        app.edit_doc(0, "typed();\n".into());
+        wait(&mut app, |a| a.formatting.is_empty());
+        assert_eq!(app.docs[0].text, "typed();\n");
+        assert!(app.status.as_ref().unwrap().0.contains("changed while formatting"));
+
+        // Format on save: written to .hutaca/settings.toml, then Ctrl+S formats first.
+        app.apply(Action::ToggleFormatOnSave);
+        assert!(app.settings.format.on_save);
+        assert!(format::load_settings(&root).unwrap().format.on_save);
+        app.apply(Action::SaveActive);
+        wait(&mut app, |a| a.formatting.is_empty());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "// formatted\n  typed();\n");
+        assert!(!app.docs[0].is_dirty());
+
+        // Save all does the same; a file no formatter knows is just saved.
+        std::fs::write(root.join("notes.txt"), "").unwrap();
+        app.open_file(&root.join("notes.txt"), None);
+        let notes = app.docs.iter().position(|d| d.file_name() == "notes.txt").unwrap();
+        app.edit_doc(0, "x();\n".into());
+        app.edit_doc(notes, "plain".into());
+        app.apply(Action::SaveAll);
+        wait(&mut app, |a| a.formatting.is_empty());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "// formatted\n  x();\n");
+        assert_eq!(std::fs::read_to_string(root.join("notes.txt")).unwrap(), "plain");
+    }
+
+    #[test]
+    fn standard_format_config_is_written_once() {
+        let (_dir, mut app) = scratch(&[("angular.json", "{}"), (".editorconfig", "root = true\n")]);
+        let root = root(&app);
+        app.apply(Action::CreateFormatConfig);
+        let status = app.status.clone().unwrap().0;
+        assert!(status.contains("Created .prettierrc.json") && status.contains("kept .editorconfig"), "{status}");
+        assert_eq!(std::fs::read_to_string(root.join(".editorconfig")).unwrap(), "root = true\n");
+        assert!(std::fs::read_to_string(root.join(".prettierrc.json")).unwrap().contains("angular"));
+        assert!(root.join(format::SETTINGS_FILE).is_file());
+        app.apply(Action::CreateFormatConfig);
+        assert!(app.status.clone().unwrap().0.starts_with("Nothing written"));
+
+        // A broken settings file is reported and not written over.
+        std::fs::write(root.join(format::SETTINGS_FILE), "[format]\non_save = maybe\n").unwrap();
+        app.open_folder(root.clone());
+        assert!(app.settings_error.is_some());
+        app.apply(Action::ToggleFormatOnSave);
+        assert!(std::fs::read_to_string(root.join(format::SETTINGS_FILE)).unwrap().contains("maybe"));
+    }
+
+    #[test]
+    fn command_palette_lists_and_runs_commands() {
+        let (_dir, mut app) = scratch(&[("a.ts", "a\n"), ("b.ts", "b\n")]);
+        let root = root(&app);
+        app.apply(Action::CommandPalette);
+        assert!(app.palette.is_some());
+        let labels =
+            |app: &HutacaApp, q: &str| -> Vec<String> { app.palette_matches(q).into_iter().map(|c| c.label).collect() };
+        assert!(!labels(&app, "").contains(&"Format Document".to_string()), "no file open: no editor commands");
+        app.open_file(&root.join("a.ts"), None);
+        app.open_file(&root.join("b.ts"), None);
+        assert_eq!(labels(&app, "fmt doc")[0], "Format Document");
+        assert_eq!(labels(&app, "format on save")[0], "Toggle Format on Save (off)");
+        let palette = app.palette_matches("");
+        let keys = |label: &str| palette.iter().find(|c| c.label == label).map(|c| c.keys.clone());
+        if !cfg!(target_os = "macos") {
+            assert_eq!(keys("Format Document").as_deref(), Some("Shift+Alt+F"));
+            assert_eq!(keys("Show Explorer").as_deref(), Some("Ctrl+Shift+E"));
+        }
+        assert!(labels(&app, "zzzz").is_empty());
+
+        app.apply(Action::EditorCommand(Command::SelectLine));
+        assert_eq!(app.docs[1].pending_command, Some(Command::SelectLine), "runs in the editor next frame");
+        app.apply(Action::NextTab);
+        assert_eq!(app.active, Some(0), "wraps around");
+        app.apply(Action::PreviousTab);
+        assert_eq!(app.active, Some(1));
+        app.apply(Action::TogglePanel);
+        assert!(!app.panel_open);
+        app.apply(Action::ShowBottom(BottomTab::Problems));
+        assert!(app.panel_open);
+        app.apply(Action::ToggleSidebar);
+        app.apply(Action::ShowActivity(Activity::Git));
+        assert!(app.sidebar_open && app.activity == Activity::Git);
+    }
+
+    #[test]
+    fn mac_key_labels() {
+        if cfg!(target_os = "macos") {
+            assert_eq!(key_label("Mod+Shift+P"), "⇧⌘P");
+            assert_eq!(key_label("Ctrl+G"), "⌃G");
+        } else {
+            assert_eq!(key_label("Mod+Shift+P"), "Ctrl+Shift+P");
+            assert_eq!(key_label("Ctrl+G"), "Ctrl+G");
+        }
+        assert_eq!(key_label(""), "");
     }
 
     #[test]
