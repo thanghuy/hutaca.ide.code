@@ -466,6 +466,20 @@ mod tests {
     }
 
     #[test]
+    fn readme_settings_example_parses() {
+        let readme = include_str!("../../../README.md");
+        let section = readme.find("## Format code").expect("format section");
+        let fence = section + readme[section..].find("```toml").expect("toml block");
+        let start = fence + readme[fence..].find('\n').unwrap() + 1;
+        let block = &readme[start..start + readme[start..].find("```").unwrap()];
+        let dir = tempfile::tempdir().unwrap();
+        touch(&dir.path().join(SETTINGS_FILE), block);
+        let settings = load_settings(dir.path()).unwrap();
+        assert!(settings.format.on_save);
+        assert_eq!((settings.format.web, settings.format.csharp), (Choice::Auto, Choice::Auto));
+    }
+
+    #[test]
     fn editorconfig_chain_merges() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();

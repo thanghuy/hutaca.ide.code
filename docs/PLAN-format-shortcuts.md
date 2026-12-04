@@ -87,7 +87,7 @@ Bảng lệnh liệt kê cả lệnh không có phím: *Bật/tắt format khi l
 ## 5. Kết quả
 
 Đã làm đủ mục 3. `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings` sạch;
-`cargo test --workspace` xanh (core 47, app 30, runner 6, lsp 5 + 2 với server thật, cộng các crate
+`cargo test --workspace` xanh (core 48, app 30, runner 6, lsp 5 + 2 với server thật, cộng các crate
 khác). Test app dùng một "prettier" giả trong `node_modules/.bin` nên không phụ thuộc máy; runner có
 test với Prettier và `dotnet format` thật.
 
