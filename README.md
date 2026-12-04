@@ -15,6 +15,9 @@ IDE nhẹ viết bằng Rust, chỉ để **chạy và debug** web (Angular, Rea
 - **Ctrl+F12: hàm nào gọi hàm này** (cũng Alt+Shift+H, hoặc chuột phải → *Show callers*). Dùng language server (call hierarchy) khi có, không thì tìm theo văn bản song song trên mọi file cùng họ ngôn ngữ, bỏ qua comment và chuỗi. Danh sách mở ngay cạnh, ↑/↓/Enter để nhảy.
 - **F12: tới định nghĩa** (LSP hoặc tìm văn bản). Từ khoá như `var` được bỏ qua.
 - Editor gọn: tô màu C#, TS/JS, HTML, CSS, JSON, SQL…; lưu Ctrl+S; tìm trong file Ctrl+F; mở nhanh Ctrl+P; tìm toàn workspace Ctrl+Shift+F; Explorer; Git (nhánh, file đổi); Terminal thật (PTY, Ctrl+`): nhiều tab, màu 256/truecolor, chạy được vim/less/htop, chọn để copy, Ctrl+Shift+C/V, cuộn lịch sử. Thanh trạng thái: nhánh git, số lỗi/cảnh báo, cấu hình đang chạy, dòng/cột, ngôn ngữ, language server. Breakpoint đi theo dòng code khi sửa; hỏi trước khi đóng tab hoặc thoát mà chưa lưu.
+- **Theo kịp AI agent**: file đang mở bị sửa từ bên ngoài (agent, `git checkout`, formatter) thì tự nạp lại; nếu tab cũng đang có thay đổi chưa lưu thì hiện cảnh báo *Nạp lại / Ghi đè*, và Ctrl+S không lặng lẽ ghi đè thay đổi của agent. File bị xoá thì báo, lưu để ghi lại.
+- Soạn thảo: Tab / Shift+Tab thụt lề cả vùng chọn, Enter giữ thụt lề (thêm một mức sau `{ ( [`), Ctrl+/ comment, Alt+↑/↓ chuyển dòng, Shift+Alt+↑/↓ nhân đôi dòng, Ctrl+Shift+K xoá dòng; thụt lề (tab hay mấy dấu cách) đoán theo từng file. Thay thế Ctrl+H, đi tới dòng Ctrl+G, lưu tất cả Ctrl+Alt+S.
+- Explorer: chuột phải để tạo file / thư mục (gõ `a/b.ts` tạo luôn thư mục), đổi tên, xoá, copy đường dẫn; tab và breakpoint đi theo khi đổi tên. Chuột phải tab: đóng tab khác / bên phải / đã lưu, hiện trong Explorer.
 - Cửa sổ nhỏ: bấm lại icon đang chọn ở thanh trái để ẩn/hiện khung bên.
 - Giao diện tiếng Việt / English (menu workspace), nhớ workspace, tab đang mở, breakpoint và cấu hình đang chọn.
 - macOS, Linux, Windows. Một file chạy ~15 MB, khởi động tức thì, vẽ bằng GPU (egui).
@@ -70,9 +73,16 @@ Script tải **netcoredbg** và **js-debug** vào `~/.hutaca/tools`, và tùy ch
 | F9 | Bật/tắt breakpoint |
 | F10 / F11 / Shift+F11 | Step over / into / out |
 | Ctrl+F, F3 / Shift+F3 | Tìm trong file, kết quả sau / trước |
+| Ctrl+H (⌘⌥F) | Thay thế trong file |
+| Ctrl+G | Đi tới dòng (`42` hoặc `42:7`) |
+| Tab / Shift+Tab | Thụt lề / bớt thụt lề các dòng đang chọn |
+| Ctrl+/ | Comment / bỏ comment |
+| Alt+↑ / Alt+↓ | Chuyển dòng lên / xuống |
+| Shift+Alt+↑ / ↓ | Nhân đôi dòng |
+| Ctrl+Shift+K | Xoá dòng |
 | Ctrl+P | Mở nhanh file |
 | Ctrl+Shift+F | Tìm trong workspace |
-| Ctrl+S / Ctrl+W | Lưu / đóng tab |
+| Ctrl+S / Ctrl+Alt+S / Ctrl+W | Lưu / lưu tất cả / đóng tab |
 | Ctrl+O | Mở thư mục (hoặc gõ đường dẫn trong menu workspace) |
 | Ctrl+` | Terminal |
 

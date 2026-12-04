@@ -36,6 +36,9 @@ pub struct Document {
     pub goto: Option<(usize, usize)>,
     /// With `goto`: select up to this char index, and leave the focus where it is (the find bar).
     pub goto_select: Option<usize>,
+    /// Frames left to keep asking for the keyboard after a jump: a dialog
+    /// that just closed (Go to line, New file) can still hold it for a frame.
+    focus_frames: u8,
     /// One level of indentation in this file (`"\t"` or spaces), for Tab and Enter.
     pub indent: String,
     /// The file on disk changed (or went away) while this tab had unsaved edits.
@@ -106,6 +109,7 @@ impl Document {
             selection: Selection::default(),
             goto: None,
             goto_select: None,
+            focus_frames: 0,
             cache: Cache::default(),
         }
     }
@@ -377,12 +381,20 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
         let range = match doc.goto_select.take() {
             Some(end) => CCursorRange::two(CCursor::new(index), CCursor::new(end)),
             None => {
-                ui.ctx().memory_mut(|m| m.request_focus(id));
+                doc.focus_frames = 3;
                 CCursorRange::one(CCursor::new(index))
             }
         };
         st.cursor.set_char_range(Some(range));
         st.store(ui.ctx(), id);
+    }
+    if doc.focus_frames > 0 {
+        doc.focus_frames -= 1;
+        if ui.memory(|m| m.has_focus(id)) {
+            doc.focus_frames = 0;
+        } else {
+            ui.ctx().memory_mut(|m| m.request_focus(id));
+        }
     }
 
     // Line commands (Tab over a selection, Enter keeping the indentation,

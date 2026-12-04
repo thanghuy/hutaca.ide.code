@@ -1432,6 +1432,13 @@ impl HutacaApp {
                 );
                 if std::mem::take(&mut self.find.focus) {
                     field.request_focus();
+                    // The word put in from the cursor is selected: typing replaces it.
+                    if let Some(mut st) = TextEdit::load_state(ui.ctx(), field.id) {
+                        let end = egui::text::CCursor::new(self.find.query.chars().count());
+                        let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), end);
+                        st.cursor.set_char_range(Some(all));
+                        st.store(ui.ctx(), field.id);
+                    }
                 }
                 // Enter takes the focus from a single-line field; give it back.
                 if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -2071,8 +2078,10 @@ impl HutacaApp {
                     .margin(Margin::symmetric(10, 7))
                     .font(egui::FontId::proportional(14.0)),
             );
+            // The only field in the dialog keeps the keyboard (a context menu
+            // closing on the first frame would otherwise take it).
+            r.request_focus();
             if std::mem::take(&mut p.focus) {
-                r.request_focus();
                 // Renaming selects the name without its extension, ready to type over.
                 let stem = match p.text.rfind('.') {
                     Some(dot) if dot > 0 && p.kind == PromptKind::Rename => p.text[..dot].chars().count(),
@@ -2088,7 +2097,7 @@ impl HutacaApp {
             if r.changed() {
                 p.error = None;
             }
-            if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            if ui.input(|i| i.key_pressed(Key::Enter)) {
                 submit = true;
             }
             if let Some(e) = &p.error {

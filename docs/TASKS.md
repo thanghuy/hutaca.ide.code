@@ -46,7 +46,13 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Hỏi trước khi đóng tab chưa lưu, và khi đóng cửa sổ còn file chưa lưu
 - [x] Mở nhanh Ctrl+P (fuzzy), tìm toàn workspace Ctrl+Shift+F (song song)
 - [x] Tìm trong file Ctrl+F (tô mọi kết quả, Enter/Shift+Enter, F3/Shift+F3, phân biệt hoa thường)
-- [ ] Thay thế trong file
+- [x] Thay thế trong file (Ctrl+H; ⌘⌥F trên macOS): thay từng chỗ rồi sang chỗ sau, thay tất cả trong một lần sửa
+- [x] File bị sửa ngoài IDE (AI agent, git): tab chưa sửa tự nạp lại; tab đang sửa hiện *Nạp lại / Ghi đè* và Ctrl+S không ghi đè; file bị xoá được đánh dấu, lưu để ghi lại
+- [x] Lệnh dòng: Tab/Shift+Tab trên vùng chọn (egui xoá vùng chọn), Enter giữ thụt lề, Ctrl+/, Alt+↑/↓, Shift+Alt+↑/↓, Ctrl+Shift+K; thụt lề đoán theo file, hiện ở thanh trạng thái
+- [x] Đi tới dòng (Ctrl+G, hoặc bấm Dòng/Cột ở thanh trạng thái), lưu tất cả (Ctrl+Alt+S)
+- [x] Explorer: tạo file/thư mục (cả thư mục rỗng hiện trong cây), đổi tên, xoá (hỏi trước), copy đường dẫn; tab, breakpoint, thư mục đang mở đi theo khi đổi tên
+- [x] Menu chuột phải tab: đóng, đóng tab khác / bên phải / đã lưu (giữ tab chưa lưu), copy đường dẫn, hiện trong Explorer
+- [ ] Tab trong ô Tìm nhảy sang ô Thay bằng
 - [x] Breakpoint tự dời khi thêm/xóa dòng phía trên (gửi lại cho debugger nếu đang debug)
 - [ ] Tô màu theo vùng nhìn thấy cho file rất lớn (hiện tô cả file, có cache theo revision)
 - [ ] Undo theo nhóm, đa con trỏ (chưa cần — AI sửa code)
@@ -104,7 +110,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 
 ## 8. Kiểm tra
 
-- [x] Test đơn vị: rpc 5, core 33, runner 4, lsp 4, dap 3, term 8 (shell thật: lệnh, resize, Ctrl+C, scrollback, phím), app 21 (workspace mẫu `examples/onetech`: Ctrl+F12, F12, từ khoá, breakpoint đi theo dòng, tìm trong file, run + Problems theo cấu hình, Stop, chương trình thiếu, terminal, đóng tab chưa lưu)
+- [x] Test đơn vị: rpc 5, core 41 (thêm lệnh soạn thảo, thay thế, thao tác file), runner 4, lsp 4, dap 3, term 8 (shell thật: lệnh, resize, Ctrl+C, scrollback, phím), app 26 (đồng bộ với đĩa, thay thế, Explorer tạo/đổi tên/xoá, tab, đi tới dòng, phím editor chạy qua egui thật; workspace mẫu `examples/onetech`: Ctrl+F12, F12, từ khoá, breakpoint đi theo dòng, tìm trong file, run + Problems theo cấu hình, Stop, chương trình thiếu, terminal, đóng tab chưa lưu)
 - [x] Test với language server thật (`crates/lsp/tests/real_servers.rs`, tự bỏ qua khi máy không có)
 - [x] Workspace mẫu `examples/onetech` giống ảnh thiết kế (OneApi .NET, web-admin Angular, web-shop React)
 - [x] Ảnh chụp giao diện so với thiết kế (agent kiểm tra riêng; các lỗi nó tìm thấy đã sửa: khung tìm kiếm tự nở, Ctrl+Shift+F / Ctrl+` không nhận phím, Output lệch dòng và không cuộn theo, F12 báo sai thông điệp, Stop báo lỗi, chạy một cấu hình xoá lỗi của cấu hình khác, thoát mất file chưa lưu, Ctrl+O im lặng khi không có portal)

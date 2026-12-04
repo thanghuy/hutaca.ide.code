@@ -70,3 +70,21 @@ breakpoint), bị đóng khi xoá. Quét lại workspace + git sau mỗi thao t�
   thay thế + breakpoint; tạo / đổi tên / xoá file với tab đang mở; đi tới dòng; đóng tab khác.
 - `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
 - Chạy app thật trên Xvfb và chụp màn hình các màn hình mới.
+
+## 5. Kết quả
+
+Đã làm đủ A–G. `cargo fmt --check`, `cargo clippy --workspace --all-targets -D warnings` sạch;
+`cargo test --workspace` xanh (core 41, app 26, cộng các crate khác). Chạy app thật trên Xvfb và thử
+bằng xdotool: tạo `Services/Hello.cs` từ menu chuột phải, gõ với Enter tự thụt lề, Shift+Alt+↓,
+Ctrl+/, Ctrl+S; sửa file từ ngoài khi tab đang sửa → cảnh báo, file trên đĩa giữ nguyên, *Ghi đè*
+ghi bản của người dùng; Ctrl+G `18:20`; Ctrl+H + *Thay tất cả* ("Đã thay 8 chỗ"); menu tab; đổi tên
+và xoá thư mục.
+
+Lỗi tìm thấy khi chạy thật và đã sửa:
+- Popup nhập tên không giữ được bàn phím khi mở từ menu chuột phải → giữ focus mỗi khung hình, Enter đọc trực tiếp.
+- Editor xin focus đúng khung hình hộp thoại vừa đóng nên không nhận phím (sau *File mới*, *Đi tới dòng*) → xin lại tối đa 3 khung hình.
+- Nhiều phím trong một khung hình (giữ Alt+↓ khi máy chậm) chỉ chạy một lệnh → chạy hết, theo đúng thứ tự.
+- Ô tìm điền sẵn từ dưới con trỏ mà không bôi chọn, gõ bị nối vào → bôi chọn sẵn.
+
+Còn lại (ghi trong TASKS.md): Tab trong ô Tìm chưa nhảy sang ô Thay bằng (egui đi theo thứ tự widget).
+Phát hiện bên lề (có từ trước): Esc khi đang mở find bar đóng find bar thay vì menu chuột phải đang mở.
