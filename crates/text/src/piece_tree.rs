@@ -19,7 +19,7 @@ const NIL: u32 = u32::MAX;
 const ADD: u32 = 0;
 
 /// A place in the text: line and column from 0, the column in bytes from the start of the line.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Position {
     pub line: usize,
     pub column: usize,
