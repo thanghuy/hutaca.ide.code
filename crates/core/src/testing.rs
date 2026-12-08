@@ -699,6 +699,53 @@ fn title(text: &str, toks: &[Token], at: usize) -> Option<(String, bool)> {
     }
 }
 
+/// What the Test Explorer's filter box asks for: words to find in a test's title, its id or its file, and
+/// `@dotnet`, `@vitest`, `@jest`, `@karma` (any of them), `@failed`, `@skipped`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TestFilter {
+    pub words: Vec<String>,
+    pub runners: Vec<Runner>,
+    pub failed: bool,
+    pub skipped: bool,
+}
+
+impl TestFilter {
+    pub fn parse(text: &str) -> Self {
+        let mut f = TestFilter::default();
+        for w in text.split_whitespace() {
+            let lower = w.to_lowercase();
+            let runner = [Runner::Dotnet, Runner::Vitest, Runner::Jest, Runner::Karma]
+                .into_iter()
+                .find(|r| lower.strip_prefix('@') == Some(r.tag()));
+            match (lower.as_str(), runner) {
+                (_, Some(r)) => f.runners.push(r),
+                ("@failed", _) => f.failed = true,
+                ("@skipped", _) => f.skipped = true,
+                _ => f.words.push(lower),
+            }
+        }
+        f
+    }
+
+    pub fn is_empty(&self) -> bool {
+        *self == TestFilter::default()
+    }
+
+    pub fn allows_runner(&self, runner: Runner) -> bool {
+        self.runners.is_empty() || self.runners.contains(&runner)
+    }
+
+    /// Whether test `item` of `file` is shown; `failed` says whether its last run failed.
+    pub fn allows(&self, item: &TestItem, file: &Path, failed: bool) -> bool {
+        if (self.failed && !failed) || (self.skipped && !item.skip) {
+            return false;
+        }
+        let file = file.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let (name, id) = (item.name.to_lowercase(), item.id.to_lowercase());
+        self.words.iter().all(|w| name.contains(w) || id.contains(w) || file.contains(w))
+    }
+}
+
 /// Whether a title the runner reports was made from `pattern`: a static title is itself, an `each` title
 /// has `%s`, `%i`, `%d`, `%f`, `%j`, `%o`, `%#`, `$name` or `${…}` in place of the values (`%%` is `%`).
 pub fn title_matches(pattern: &str, title: &str) -> bool {
@@ -929,6 +976,31 @@ foo.it('not a test', () => {});
         assert!(!title_matches("adds", "adds 2"));
         assert!(!title_matches("%i less", "5 more"));
         assert!(title_matches("case %#", "case 0"));
+    }
+
+    #[test]
+    fn filters_by_words_and_tags() {
+        let item = |name: &str, skip| TestItem {
+            kind: ItemKind::Test,
+            name: name.into(),
+            id: format!("Shop.CartTests.{name}"),
+            line: 0,
+            skip,
+            only: false,
+            dynamic: false,
+            children: Vec::new(),
+        };
+        let file = Path::new("tests/CartTests.cs");
+        let f = TestFilter::parse("  total  @dotnet ");
+        assert_eq!((f.words.clone(), f.runners.clone()), (vec!["total".to_string()], vec![Runner::Dotnet]));
+        assert!(f.allows(&item("Totals_add_up", false), file, false));
+        assert!(!f.allows(&item("Empty", false), file, false));
+        assert!(TestFilter::parse("carttests").allows(&item("Empty", false), file, false), "by class or file");
+        assert!(f.allows_runner(Runner::Dotnet) && !f.allows_runner(Runner::Vitest));
+        assert!(!TestFilter::parse("@failed").allows(&item("Empty", false), file, false));
+        assert!(TestFilter::parse("@failed").allows(&item("Empty", false), file, true));
+        assert!(TestFilter::parse("@skipped").allows(&item("Later", true), file, false));
+        assert!(TestFilter::parse("").is_empty());
     }
 
     #[test]

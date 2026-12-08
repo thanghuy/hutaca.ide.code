@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, unbounded};
@@ -15,6 +15,7 @@ use hutaca_core::format::{self, Finder, Formatter, Pick, Settings};
 use hutaca_core::git::GitStatus;
 use hutaca_core::lang::Family;
 use hutaca_core::search::SearchHit;
+use hutaca_core::testing::{ProjectTests, TestCache};
 use hutaca_core::workspace::{self, FileOpError, TreeNode};
 use hutaca_core::{ConfigKind, Language, Problem, RunConfig, ports, problems};
 use hutaca_dap::{DapEvent, DebugSession, LaunchPlan, SessionEvent, StackFrame, Variable};
@@ -31,6 +32,8 @@ pub const DISK_CHECK_EVERY: Duration = Duration::from_millis(1500);
 /// How often the ports of running apps are tried: soon while one hasn't answered yet, then now and then.
 const PORT_CHECK_WAITING: Duration = Duration::from_millis(500);
 const PORT_CHECK_OPEN: Duration = Duration::from_secs(3);
+/// How often test files are looked at again while the Test Explorer shows (only changed files are read).
+const TEST_SCAN_EVERY: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Activity {
@@ -45,6 +48,23 @@ pub enum RunView {
     Run,
     Debug,
     Ports,
+    Tests,
+}
+
+/// The Test Explorer: tests found in the workspace's test projects.
+#[derive(Default)]
+pub struct TestExplorer {
+    pub projects: Vec<ProjectTests>,
+    pub filter: String,
+    /// Keys of folded rows (see `ui::test_key`).
+    pub collapsed: BTreeSet<String>,
+    /// The file and id of the chosen test.
+    pub selected: Option<(PathBuf, String)>,
+    /// Found once at least: until then the view says it is looking.
+    pub loaded: bool,
+    cache: Arc<Mutex<TestCache>>,
+    scanning: bool,
+    last_scan: Option<Instant>,
 }
 
 /// An address a running app said it listens on.
@@ -225,6 +245,10 @@ pub enum Job {
     Git(Option<GitStatus>),
     /// Whether each port answered.
     PortsChecked(Vec<(u16, bool)>),
+    Tests {
+        root: PathBuf,
+        projects: Vec<ProjectTests>,
+    },
     /// Before running configuration `index`: which of the ports it wants are taken.
     PortsBusy {
         index: usize,
@@ -347,6 +371,14 @@ pub enum Action {
     OpenUrl(String),
     /// Turn `run.open_browser` on or off.
     ToggleOpenBrowser,
+    /// Choose a test and show it in the editor.
+    SelectTest {
+        path: PathBuf,
+        id: String,
+        line: usize,
+    },
+    /// Fold or unfold a row of the Test Explorer.
+    ToggleTestRow(String),
     NextTab,
     PreviousTab,
     /// A line command on the active editor (from the palette).
@@ -412,6 +444,7 @@ pub struct HutacaApp {
     pub run_open: bool,
     /// Addresses the running apps listen on, in the order they said so.
     pub ports: Vec<OpenPort>,
+    pub tests: TestExplorer,
     pub port_conflict: Option<PortConflict>,
     /// Pages opened in the browser (by Run with `open_browser`, or from the Ports view), latest last.
     pub opened_urls: Vec<String>,
@@ -528,6 +561,7 @@ impl HutacaApp {
             run_view: RunView::Run,
             run_open: true,
             ports: Vec::new(),
+            tests: TestExplorer::default(),
             port_conflict: None,
             opened_urls: Vec::new(),
             focus_search: false,
@@ -646,6 +680,7 @@ impl HutacaApp {
             self.lsp_problems.clear();
             self.build_problems.clear();
             self.selected_config = 0;
+            self.tests = TestExplorer::default();
         }
         self.root = Some(root.clone());
         let scan = workspace::scan(&root);
@@ -683,6 +718,23 @@ impl HutacaApp {
         }
         self.settings = settings;
         self.settings_error = error;
+        self.find_tests();
+    }
+
+    /// Looks for tests again in the background; only files changed since the last look are read.
+    pub fn find_tests(&mut self) {
+        let Some(root) = self.root.clone() else { return };
+        if self.tests.scanning {
+            return;
+        }
+        self.tests.scanning = true;
+        self.tests.last_scan = Some(Instant::now());
+        let files = self.files.clone();
+        let cache = self.tests.cache.clone();
+        self.spawn_job(move || {
+            let projects = cache.lock().map(|mut c| c.discover(&files)).unwrap_or_default();
+            Job::Tests { root, projects }
+        });
     }
 
     pub fn rescan(&self) {
@@ -748,6 +800,7 @@ impl HutacaApp {
                 let name = self.docs[i].file_name();
                 self.toast(format!("{} {name}", "Saved"));
                 self.refresh_git();
+                self.find_tests();
             }
             Err(e) => self.toast(e),
         }
@@ -2076,6 +2129,12 @@ impl HutacaApp {
             }
         }
         self.check_ports();
+        if self.run_open
+            && self.run_view == RunView::Tests
+            && self.tests.last_scan.is_none_or(|t| t.elapsed() >= TEST_SCAN_EVERY)
+        {
+            self.find_tests();
+        }
         if let Some(name) = &self.restart
             && let Some(i) = self.configs.iter().position(|c| &c.name == name)
             && !self.is_config_or_members_running(i)
@@ -2177,6 +2236,13 @@ impl HutacaApp {
                 self.search.searched = Some(query);
             }
             Job::Git(status) => self.git = status,
+            Job::Tests { root, projects } => {
+                self.tests.scanning = false;
+                if self.root.as_ref() == Some(&root) {
+                    self.tests.projects = projects;
+                    self.tests.loaded = true;
+                }
+            }
             Job::PortsChecked(results) => {
                 self.ports_checking = false;
                 self.last_port_check = Instant::now();
@@ -2347,6 +2413,15 @@ impl HutacaApp {
             }
             Action::OpenUrl(url) => self.open_url(&url),
             Action::ToggleOpenBrowser => self.toggle_open_browser(),
+            Action::SelectTest { path, id, line } => {
+                self.tests.selected = Some((path.clone(), id));
+                self.open_file(&path, Some((line, 0)));
+            }
+            Action::ToggleTestRow(key) => {
+                if !self.tests.collapsed.remove(&key) {
+                    self.tests.collapsed.insert(key);
+                }
+            }
             Action::Debug(i) => {
                 self.selected_config = i;
                 self.run_view = RunView::Debug;
@@ -3056,6 +3131,114 @@ mod tests {
 
     fn root(app: &HutacaApp) -> PathBuf {
         app.root.clone().unwrap()
+    }
+
+    fn labels(app: &HutacaApp) -> Vec<String> {
+        crate::ui::test_rows(app).iter().map(|r| format!("{}{} [{}]", "  ".repeat(r.depth), r.label, r.meta)).collect()
+    }
+
+    #[test]
+    fn the_test_explorer_shows_the_example_tests() {
+        let mut app = app();
+        wait(&mut app, |a| a.tests.loaded);
+        assert_eq!(
+            labels(&app),
+            vec![
+                "OneApi.Tests [.NET · 7 tests]",
+                "  OrderDtoTests [1]",
+                "    Orders_with_the_same_values_are_equal []",
+                "  OrderTotalsTests [6]",
+                "    Empty_order_costs_nothing []",
+                "    Line_is_quantity_times_price []",
+                "    Sum rounds half away from zero []",
+                "    Vat_rate_from_settings [skipped]",
+                "    WithVat [2]",
+                "      Adds_ten_percent []",
+                "      Rounds_to_whole_dong []",
+                "web-admin [Karma · 2 tests]",
+                "  src/app/orders/orders.api.spec.ts [2]",
+                "    OrdersApi [2]",
+                "      gets the orders of a distributor []",
+                "      pages through long lists [skipped]",
+                "web-shop [Vitest · 5 tests]",
+                "  src/cart.test.ts [5]",
+                "    cart [4]",
+                "      is empty at first []",
+                "      adds price times quantity []",
+                "      discount [2]",
+                "        %i less %i%% is %i [each]",
+                "        caps at 50% [skipped]",
+                "    a single line is its own total []",
+            ]
+        );
+
+        // Filter by runner and words; groups on the way stay.
+        app.tests.filter = "@vitest discount".into();
+        assert_eq!(
+            labels(&app),
+            vec![
+                "web-shop [Vitest · 2 tests]",
+                "  src/cart.test.ts [2]",
+                "    cart [2]",
+                "      discount [2]",
+                "        %i less %i%% is %i [each]",
+                "        caps at 50% [skipped]",
+            ]
+        );
+        app.tests.filter = "@failed".into();
+        assert!(labels(&app).is_empty(), "nothing has failed yet");
+        app.tests.filter.clear();
+
+        // Folding a project hides its rows.
+        let rows = crate::ui::test_rows(&app);
+        let crate::ui::RowTarget::Fold(key) = rows[0].target.clone() else { panic!() };
+        app.apply(Action::ToggleTestRow(key.clone()));
+        assert_eq!(
+            labels(&app)[..2],
+            ["OneApi.Tests [.NET · 7 tests]".to_string(), "web-admin [Karma · 2 tests]".into()]
+        );
+        app.apply(Action::ToggleTestRow(key));
+
+        // Choosing a test opens its file at its line.
+        let row = crate::ui::test_rows(&app).into_iter().find(|r| r.label == "Adds_ten_percent").unwrap();
+        let crate::ui::RowTarget::Test { path, id, line } = row.target else { panic!() };
+        app.apply(Action::SelectTest { path: path.clone(), id: id.clone(), line });
+        let doc = app.active_doc().unwrap();
+        assert!(doc.path.ends_with("OneApi.Tests/OrderTotalsTests.cs"));
+        assert_eq!(doc.goto, Some((35, 0)));
+        assert_eq!(
+            app.tests.selected,
+            Some((doc.path.clone(), "OneApi.Tests.OrderTotalsTests+WithVat.Adds_ten_percent".into()))
+        );
+    }
+
+    #[test]
+    fn the_test_explorer_follows_file_changes() {
+        let (_dir, mut app) = scratch(&[
+            ("shop/package.json", r#"{"devDependencies":{"vitest":"^3.0.0"}}"#),
+            ("shop/a.test.ts", "it('one', () => {});\n"),
+        ]);
+        wait(&mut app, |a| a.tests.loaded);
+        assert_eq!(labels(&app), vec!["shop [Vitest · 1 test]", "  a.test.ts [1]", "    one []"]);
+        // Saved in Hutaca: looked at again at once.
+        let file = root(&app).join("shop/a.test.ts");
+        app.open_file(&file, None);
+        app.docs[0].set_text("it('one', () => {});\nit('two', () => {});\n".into());
+        app.save(0, false);
+        wait(&mut app, |a| a.tests.projects.first().is_some_and(|p| p.count() == 2));
+        // Changed outside while the Test Explorer shows: picked up within a few seconds.
+        app.run_open = true;
+        app.run_view = RunView::Tests;
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(&file, "describe('g', () => { it('x', () => {}); it('y', () => {}); it('z', () => {}); });\n")
+            .unwrap();
+        let start = Instant::now();
+        while app.tests.projects[0].count() != 3 {
+            assert!(start.elapsed() < Duration::from_secs(10), "timed out");
+            std::thread::sleep(Duration::from_millis(50));
+            app.poll();
+        }
+        assert_eq!(labels(&app)[2], "    g [3]");
     }
 
     #[test]

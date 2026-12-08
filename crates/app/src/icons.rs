@@ -17,6 +17,8 @@ pub enum Icon {
     Bug,
     /// A globe: the ports view.
     Globe,
+    /// A flask: the Test Explorer.
+    Flask,
     Copy,
     /// A box with an arrow out: open in the browser.
     External,
@@ -91,6 +93,26 @@ pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
             };
             painter.add(Shape::line(arc(1.0), stroke));
             painter.add(Shape::line(arc(-1.0), stroke));
+        }
+        Icon::Flask => {
+            let p = |x: f32, y: f32| pos2(c.x + (x - 12.0) / 24.0 * s, c.y + (y - 12.0) / 24.0 * s);
+            painter.line_segment([p(9.0, 3.0), p(15.0, 3.0)], stroke);
+            painter.add(Shape::line(
+                vec![
+                    p(10.0, 3.0),
+                    p(10.0, 9.0),
+                    p(5.0, 18.0),
+                    p(5.3, 20.2),
+                    p(7.0, 21.0),
+                    p(17.0, 21.0),
+                    p(18.7, 20.2),
+                    p(19.0, 18.0),
+                    p(14.0, 9.0),
+                    p(14.0, 3.0),
+                ],
+                stroke,
+            ));
+            painter.line_segment([p(7.5, 15.0), p(16.5, 15.0)], stroke);
         }
         Icon::Copy => {
             let back = Rect::from_min_size(pos2(c.x - s * 0.3, c.y - s * 0.3), Vec2::splat(s * 0.42));

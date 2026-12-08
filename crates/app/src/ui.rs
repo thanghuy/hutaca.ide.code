@@ -1,7 +1,7 @@
 //! Drawing. Reads the state, queues [`Action`]s; nothing here changes the
 //! state directly except text being typed.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use egui::{
@@ -142,6 +142,162 @@ fn badge(ui: &mut Ui, text: &str, color: Color32) {
 }
 
 /// The short colored tag of a configuration's kind, as in the run panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RowTarget {
+    /// A project, file or group: folds under this key.
+    Fold(String),
+    Test {
+        path: PathBuf,
+        id: String,
+        line: usize,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowStyle {
+    Project,
+    File,
+    Group,
+    Test,
+}
+
+/// A line of the Test Explorer's tree.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TestRow {
+    pub depth: usize,
+    pub label: String,
+    /// On the right: a group's test count, a project's runner.
+    pub meta: String,
+    pub style: RowStyle,
+    pub target: RowTarget,
+    pub folded: bool,
+    pub skip: bool,
+}
+
+/// The rows of the Test Explorer: each project, then (for JavaScript) each file, then classes or
+/// `describe` blocks and their tests. With a filter, only what leads to a matching test, unfolded.
+pub(crate) fn test_rows(app: &HutacaApp) -> Vec<TestRow> {
+    use hutaca_core::testing::{ItemKind, Runner, TestFilter, TestItem};
+    let filter = TestFilter::parse(&app.tests.filter);
+    let filtering = !filter.is_empty();
+    let folded = |key: &str| !filtering && app.tests.collapsed.contains(key);
+    let tests = |n: usize| if n == 1 { "1 test".to_string() } else { format!("{n} tests") };
+
+    struct RowContext<'a> {
+        filter: &'a TestFilter,
+        folded: &'a dyn Fn(&str) -> bool,
+        filtering: bool,
+    }
+
+    fn items(list: &[TestItem], path: &Path, depth: usize, ctx: &RowContext, out: &mut Vec<TestRow>) -> usize {
+        let RowContext { filter, folded, filtering } = ctx;
+        let mut count = 0;
+        for it in list {
+            match it.kind {
+                ItemKind::Test => {
+                    if !filter.allows(it, path, false) {
+                        continue;
+                    }
+                    count += 1;
+                    let meta = if it.skip {
+                        "skipped"
+                    } else if it.dynamic {
+                        "each"
+                    } else {
+                        ""
+                    };
+                    out.push(TestRow {
+                        depth,
+                        label: it.name.clone(),
+                        meta: meta.into(),
+                        style: RowStyle::Test,
+                        target: RowTarget::Test { path: path.to_path_buf(), id: it.id.clone(), line: it.line },
+                        folded: false,
+                        skip: it.skip,
+                    });
+                }
+                ItemKind::Group => {
+                    let key = format!("g:{}:{}:{}", path.display(), it.line, it.id);
+                    let mut children = Vec::new();
+                    let n = items(&it.children, path, depth + 1, ctx, &mut children);
+                    if n == 0 && *filtering {
+                        continue;
+                    }
+                    count += n;
+                    let is_folded = folded(&key);
+                    out.push(TestRow {
+                        depth,
+                        label: it.name.clone(),
+                        meta: n.to_string(),
+                        style: RowStyle::Group,
+                        target: RowTarget::Fold(key),
+                        folded: is_folded,
+                        skip: it.skip,
+                    });
+                    if !is_folded {
+                        out.extend(children);
+                    }
+                }
+            }
+        }
+        count
+    }
+
+    let mut out = Vec::new();
+    for p in &app.tests.projects {
+        if !filter.allows_runner(p.project.runner) {
+            continue;
+        }
+        let ctx = RowContext { filter: &filter, folded: &folded, filtering };
+        let mut children = Vec::new();
+        let mut count = 0;
+        for f in &p.files {
+            if p.project.runner == Runner::Dotnet {
+                // C# files show their classes; the file name says little more.
+                count += items(&f.items, &f.path, 1, &ctx, &mut children);
+                continue;
+            }
+            let key = format!("f:{}", f.path.display());
+            let mut rows = Vec::new();
+            let n = items(&f.items, &f.path, 2, &ctx, &mut rows);
+            if n == 0 && filtering {
+                continue;
+            }
+            count += n;
+            let label = f.path.strip_prefix(&p.project.dir).unwrap_or(&f.path).to_string_lossy().replace('\\', "/");
+            children.push(TestRow {
+                depth: 1,
+                label,
+                meta: n.to_string(),
+                style: RowStyle::File,
+                target: RowTarget::Fold(key.clone()),
+                folded: folded(&key),
+                skip: false,
+            });
+            if !folded(&key) {
+                children.extend(rows);
+            }
+        }
+        if count == 0 && filtering {
+            continue;
+        }
+        let key = format!("p:{}", p.project.dir.display());
+        out.push(TestRow {
+            depth: 0,
+            label: p.project.name.clone(),
+            meta: format!("{} · {}", p.project.runner.label(), tests(count)),
+            style: RowStyle::Project,
+            target: RowTarget::Fold(key.clone()),
+            folded: folded(&key),
+            skip: false,
+        });
+        if !folded(&key) {
+            out.extend(children);
+        }
+    }
+    out
+}
+
 /// A small number on an icon, as the count on VS Code's Ports tab.
 fn count_badge(ui: &Ui, center: egui::Pos2, n: usize) {
     let text = if n > 9 { "9+".to_string() } else { n.to_string() };
@@ -696,6 +852,7 @@ impl HutacaApp {
                     (RunView::Run, Icon::RunPanel, "Run (Ctrl+Shift+D)"),
                     (RunView::Debug, Icon::Bug, "Debug"),
                     (RunView::Ports, Icon::Globe, "Ports"),
+                    (RunView::Tests, Icon::Flask, "Test Explorer"),
                 ];
                 let mut chosen = None;
                 for (view, icon, tip) in items {
@@ -748,6 +905,7 @@ impl HutacaApp {
                     RunView::Run => "Run",
                     RunView::Debug => "Debug",
                     RunView::Ports => "Ports",
+                    RunView::Tests => "Test Explorer",
                 };
                 ui.allocate_ui_with_layout(
                     vec2(ui.available_width(), 38.0),
@@ -786,6 +944,13 @@ impl HutacaApp {
                                     }
                                 }
                                 RunView::Ports => {}
+                                RunView::Tests => {
+                                    if icons::button(ui, Icon::Refresh, theme::TEXT_WEAK, 24.0, "Look for tests again")
+                                        .clicked()
+                                    {
+                                        a.push(Action::Reload);
+                                    }
+                                }
                             }
                         });
                     },
@@ -794,6 +959,7 @@ impl HutacaApp {
                     RunView::Run => self.run_list(ui, &mut a),
                     RunView::Debug => self.debug_view(ui, &mut a),
                     RunView::Ports => self.ports_view(ui, &mut a),
+                    RunView::Tests => self.tests_view(ui, &mut a),
                 });
             });
         self.actions.extend(a);
@@ -1168,6 +1334,179 @@ impl HutacaApp {
             if check.on_hover_text(tip).clicked() {
                 a.push(Action::ToggleOpenBrowser);
             }
+        });
+    }
+
+    /// The tests of the workspace's test projects, as a tree that folds.
+    fn tests_view(&mut self, ui: &mut Ui, a: &mut Vec<Action>) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        Self::padded(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.add(
+                TextEdit::singleline(&mut self.tests.filter)
+                    .hint_text("Filter: name, @failed, @dotnet, @vitest")
+                    .desired_width(ui.available_width()),
+            );
+            let total: usize = self.tests.projects.iter().map(|p| p.count()).sum();
+            let skipped: usize = self
+                .tests
+                .projects
+                .iter()
+                .flat_map(|p| &p.files)
+                .flat_map(|f| &f.items)
+                .flat_map(|i| i.tests())
+                .filter(|t| t.skip)
+                .count();
+            let projects = self.tests.projects.len();
+            let summary = if !self.tests.loaded {
+                "Looking for tests…".to_string()
+            } else {
+                let plural = |n: usize, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
+                let mut s = format!("{} in {}", plural(total, "test"), plural(projects, "project"));
+                if skipped > 0 {
+                    s.push_str(&format!(" · ○ {skipped} skipped"));
+                }
+                s
+            };
+            ui.label(RichText::new(summary).size(theme::FS_SMALL).color(theme::TEXT_WEAK));
+        });
+        ui.add_space(6.0);
+        if self.tests.loaded && self.tests.projects.is_empty() {
+            Self::padded(ui, |ui| {
+                ui.add(
+                    Label::new(
+                        RichText::new(
+                            "No test projects found. Hutaca looks for a .csproj that references \
+                             Microsoft.NET.Test.Sdk, and a package.json that depends on vitest, jest, or karma \
+                             with jasmine-core.",
+                        )
+                        .size(theme::FS_SMALL)
+                        .color(theme::TEXT_WEAK),
+                    )
+                    .wrap(),
+                );
+            });
+            return;
+        }
+        let rows = test_rows(self);
+        let selected = self.tests.selected.clone();
+        for row in &rows {
+            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
+            let is_selected = match (&row.target, &selected) {
+                (RowTarget::Test { path, id, .. }, Some((sp, sid))) => path == sp && id == sid,
+                _ => false,
+            };
+            if is_selected {
+                ui.painter().rect_filled(rect, 0.0, theme::BG_SELECTED);
+            } else if resp.hovered() {
+                ui.painter().rect_filled(rect, 0.0, theme::BG_HOVER);
+            }
+            let x = rect.left() + 12.0 + row.depth as f32 * 14.0;
+            let icon_rect = Rect::from_center_size(egui::pos2(x + 7.0, rect.center().y), vec2(14.0, 14.0));
+            match &row.target {
+                RowTarget::Fold(_) => {
+                    let icon = if row.folded { Icon::ChevronRight } else { Icon::Chevron };
+                    icons::paint(ui.painter(), icon, icon_rect, theme::TEXT_WEAK);
+                }
+                RowTarget::Test { .. } => {
+                    // Not run yet: an empty circle, as VS Code's.
+                    let color = if row.skip { theme::TEXT_FAINT } else { theme::TEXT_WEAK };
+                    ui.painter().circle_stroke(icon_rect.center(), 4.0, Stroke::new(1.2, color));
+                }
+            }
+            let meta_galley = ui.painter().layout_no_wrap(
+                row.meta.clone(),
+                egui::FontId::proportional(theme::FS_SMALL),
+                theme::TEXT_WEAK,
+            );
+            let meta_x = rect.right() - 12.0 - meta_galley.size().x;
+            ui.painter().galley(
+                egui::pos2(meta_x, rect.center().y - meta_galley.size().y / 2.0),
+                meta_galley,
+                theme::TEXT_WEAK,
+            );
+            let color = match row.style {
+                RowStyle::Project => theme::TEXT_BRIGHT,
+                _ if row.skip => theme::TEXT_WEAK,
+                _ => theme::TEXT,
+            };
+            let font = match row.style {
+                RowStyle::Project => egui::FontId::new(theme::FS_UI, theme::bold()),
+                _ => egui::FontId::proportional(theme::FS_UI),
+            };
+            let text_left = x + 20.0;
+            let max = (meta_x - 8.0 - text_left).max(10.0);
+            let mut job = egui::text::LayoutJob::simple_singleline(row.label.clone(), font, color);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(max);
+            let galley = ui.painter().layout_job(job);
+            let tip = galley.elided;
+            ui.painter().galley(egui::pos2(text_left, rect.center().y - galley.size().y / 2.0), galley, color);
+            let resp = if tip { resp.on_hover_text(&row.label) } else { resp };
+            if resp.clicked() {
+                match &row.target {
+                    RowTarget::Fold(key) => a.push(Action::ToggleTestRow(key.clone())),
+                    RowTarget::Test { path, id, line } => {
+                        a.push(Action::SelectTest { path: path.clone(), id: id.clone(), line: *line })
+                    }
+                }
+            }
+        }
+        if rows.is_empty() && self.tests.loaded {
+            Self::padded(ui, |ui| {
+                ui.label(RichText::new("No test matches the filter.").size(theme::FS_SMALL).color(theme::TEXT_WEAK));
+            });
+        }
+        // The card goes with its row: a test the filter hides isn't shown.
+        if let Some((path, id)) = &selected
+            && rows.iter().any(|r| matches!(&r.target, RowTarget::Test { path: p, id: i, .. } if p == path && i == id))
+        {
+            self.test_details(ui, path, id, a);
+        }
+    }
+
+    /// The card under the tree for the chosen test.
+    fn test_details(&self, ui: &mut Ui, path: &Path, id: &str, a: &mut Vec<Action>) {
+        let found = self.tests.projects.iter().find_map(|p| {
+            let f = p.files.iter().find(|f| f.path == path)?;
+            let t = f.items.iter().flat_map(|i| i.tests()).find(|t| t.id == id)?;
+            Some((p, t.clone()))
+        });
+        let Some((project, test)) = found else { return };
+        ui.add_space(12.0);
+        Frame::new().outer_margin(Margin { left: 12, right: 12, top: 0, bottom: 16 }).show(ui, |ui| {
+            Frame::new()
+                .fill(theme::BG_CARD)
+                .stroke(Stroke::new(1.0, theme::BORDER))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.add(Label::new(theme::strong(&test.name, 13.0).color(theme::TEXT_BRIGHT)).wrap());
+                        let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        let place = format!("{file}:{} · {}", test.line + 1, project.project.runner.label());
+                        let link = ui
+                            .add(
+                                Label::new(RichText::new(place).size(theme::FS_SMALL).color(theme::BLUE))
+                                    .sense(Sense::click()),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if link.clicked() {
+                            a.push(Action::OpenFile(path.to_path_buf(), Some((test.line, 0))));
+                        }
+                    });
+                    ui.add(Label::new(mono(&test.id, theme::TEXT_WEAK).size(11.0)).wrap());
+                    let status = if test.skip {
+                        "○ Skipped"
+                    } else if test.dynamic {
+                        "Not run yet · its title is made when it runs"
+                    } else {
+                        "Not run yet"
+                    };
+                    ui.label(RichText::new(status).size(theme::FS_SMALL).color(theme::TEXT_WEAK));
+                });
         });
     }
 
