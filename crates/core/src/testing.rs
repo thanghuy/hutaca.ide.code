@@ -749,7 +749,25 @@ impl TestFilter {
 /// Whether a title the runner reports was made from `pattern`: a static title is itself, an `each` title
 /// has `%s`, `%i`, `%d`, `%f`, `%j`, `%o`, `%#`, `$name` or `${…}` in place of the values (`%%` is `%`).
 pub fn title_matches(pattern: &str, title: &str) -> bool {
-    // The pattern as literal parts with a wildcard between each.
+    let parts = title_parts(pattern);
+    if parts.len() == 1 {
+        return pattern == title || parts[0] == title;
+    }
+    let (first, rest) = parts.split_first().unwrap();
+    let Some(mut left) = title.strip_prefix(first.as_str()) else { return false };
+    let (last, middle) = rest.split_last().unwrap();
+    for p in middle {
+        match left.find(p.as_str()) {
+            Some(k) if !p.is_empty() => left = &left[k + p.len()..],
+            _ if p.is_empty() => {}
+            _ => return false,
+        }
+    }
+    left.ends_with(last.as_str())
+}
+
+/// A title pattern as its literal parts, with a value in between each two.
+pub fn title_parts(pattern: &str) -> Vec<String> {
     let mut parts: Vec<String> = vec![String::new()];
     let mut chars = pattern.chars().peekable();
     while let Some(c) = chars.next() {
@@ -779,20 +797,7 @@ pub fn title_matches(pattern: &str, title: &str) -> bool {
             _ => parts.last_mut().unwrap().push(c),
         }
     }
-    if parts.len() == 1 {
-        return pattern == title;
-    }
-    let (first, rest) = parts.split_first().unwrap();
-    let Some(mut left) = title.strip_prefix(first.as_str()) else { return false };
-    let (last, middle) = rest.split_last().unwrap();
-    for p in middle {
-        match left.find(p.as_str()) {
-            Some(k) if !p.is_empty() => left = &left[k + p.len()..],
-            _ if p.is_empty() => {}
-            _ => return false,
-        }
-    }
-    left.ends_with(last.as_str())
+    parts
 }
 
 #[cfg(test)]

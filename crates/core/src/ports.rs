@@ -59,7 +59,7 @@ pub fn address_in_line(line: &str) -> Option<Address> {
 }
 
 /// The text without terminal colour codes (`ESC [ … m`), which dev servers put around their URLs.
-fn strip_ansi(s: &str) -> String {
+pub(crate) fn strip_ansi(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {

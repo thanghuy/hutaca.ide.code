@@ -1,11 +1,12 @@
 //! The tests Hutaca finds without building, against what the runners themselves list for the example
-//! workspace: `vitest list` and `dotnet test --list-tests`. Slow (npm install, a .NET build), so only when
-//! `HUTACA_LIST_TESTS` is set, as CI does on Linux.
+//! workspace (`vitest list`, `dotnet test --list-tests`), and real runs of them read back from the runners'
+//! reports. Slow (npm install, a .NET build), so only when `HUTACA_LIST_TESTS` is set, as CI does on Linux.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use hutaca_core::testing::{ProjectTests, Runner, TestCache, TestItem, title_matches};
+use hutaca_core::testing::{ItemKind, ProjectTests, Runner, TestCache, TestItem, title_matches};
+use hutaca_core::testrun::{self, Outcome, Target};
 
 fn wanted() -> bool {
     std::env::var_os("HUTACA_LIST_TESTS").is_some_and(|v| !v.is_empty())
@@ -162,4 +163,107 @@ fn dotnet_lists_what_hutaca_finds() {
         .collect();
     assert_eq!(ours.len(), 7);
     compare(&listed, &ours);
+}
+
+/// Runs `targets` of `project` with the command Hutaca would use; (test id, outcome) of each result, sorted.
+fn run(project: &ProjectTests, targets: &[Target], out: &Path) -> Vec<(String, Outcome)> {
+    let dir = tempfile::tempdir().unwrap();
+    let cmd = testrun::command(&project.project, targets, dir.path(), 1);
+    let output = if cfg!(windows) {
+        Command::new("cmd").args(["/C", &cmd.command]).current_dir(out).output()
+    } else {
+        Command::new("sh").args(["-c", &cmd.command]).current_dir(out).output()
+    }
+    .unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    let report = testrun::read_report(&project.project, &cmd, &text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    let mut rows: Vec<(String, Outcome)> = report
+        .results
+        .iter()
+        .map(|r| (testrun::locate(project, r).map_or_else(|| format!("? {}", r.id), |(_, id)| id), r.outcome))
+        .collect();
+    rows.sort();
+    rows
+}
+
+fn rows(list: &[(&str, Outcome)]) -> Vec<(String, Outcome)> {
+    list.iter().map(|(id, o)| (id.to_string(), *o)).collect()
+}
+
+#[test]
+fn vitest_runs_the_example() {
+    if !wanted() {
+        return;
+    }
+    use Outcome::*;
+    let found = discovered(Runner::Vitest);
+    let dir = tempfile::tempdir().unwrap();
+    copy_dir(&found.project.dir, dir.path());
+    shell(dir.path(), "npm install --no-audit --no-fund --ignore-scripts vitest@^3");
+    // Point the project at the copy, which has node_modules.
+    let root = dir.path().canonicalize().unwrap();
+    let mut project = found.clone();
+    project.project.dir = root.clone();
+    for f in &mut project.files {
+        f.path = root.join(f.path.strip_prefix(&found.project.dir).unwrap());
+    }
+    assert_eq!(
+        run(&project, &[], &root),
+        rows(&[
+            ("a single line is its own total", Passed),
+            ("cart > adds price times quantity", Passed),
+            ("cart > discount > %i less %i%% is %i", Passed),
+            ("cart > discount > %i less %i%% is %i", Passed),
+            ("cart > discount > caps at 50%", Skipped),
+            ("cart > is empty at first", Passed),
+        ])
+    );
+    // One `each` test, then one group, by name.
+    let file = project.files[0].path.clone();
+    let t = |id: &str, kind| Target { file: file.clone(), id: id.into(), kind };
+    assert_eq!(
+        run(&project, &[t("cart > discount > %i less %i%% is %i", ItemKind::Test)], &root),
+        rows(&[
+            ("a single line is its own total", Skipped),
+            ("cart > adds price times quantity", Skipped),
+            ("cart > discount > %i less %i%% is %i", Passed),
+            ("cart > discount > %i less %i%% is %i", Passed),
+            ("cart > discount > caps at 50%", Skipped),
+            ("cart > is empty at first", Skipped),
+        ])
+    );
+    let group = run(&project, &[t("cart > discount", ItemKind::Group)], &root);
+    assert_eq!(group.iter().filter(|(_, o)| *o == Passed).count(), 2, "{group:?}");
+}
+
+#[test]
+fn dotnet_runs_the_example() {
+    if !wanted() {
+        return;
+    }
+    use Outcome::*;
+    let project = discovered(Runner::Dotnet);
+    let all = run(&project, &[], &project.project.dir);
+    assert_eq!(
+        all,
+        rows(&[
+            ("OneApi.Tests.OrderDtoTests.Orders_with_the_same_values_are_equal", Passed),
+            ("OneApi.Tests.OrderTotalsTests+WithVat.Adds_ten_percent", Passed),
+            ("OneApi.Tests.OrderTotalsTests+WithVat.Rounds_to_whole_dong", Passed),
+            ("OneApi.Tests.OrderTotalsTests.Empty_order_costs_nothing", Passed),
+            ("OneApi.Tests.OrderTotalsTests.Line_is_quantity_times_price", Passed),
+            ("OneApi.Tests.OrderTotalsTests.Line_is_quantity_times_price", Passed),
+            ("OneApi.Tests.OrderTotalsTests.Sum_rounds", Passed),
+            ("OneApi.Tests.OrderTotalsTests.Vat_rate_from_settings", Skipped),
+        ])
+    );
+    let file = project.files.iter().find(|f| f.path.ends_with("OrderTotalsTests.cs")).unwrap().path.clone();
+    let t = |id: &str, kind| Target { file: file.clone(), id: id.into(), kind };
+    assert_eq!(
+        run(&project, &[t("OneApi.Tests.OrderTotalsTests.Sum_rounds", ItemKind::Test)], &project.project.dir),
+        rows(&[("OneApi.Tests.OrderTotalsTests.Sum_rounds", Passed)])
+    );
+    // A class runs its nested classes too.
+    let class = run(&project, &[t("OneApi.Tests.OrderTotalsTests", ItemKind::Group)], &project.project.dir);
+    assert_eq!(class.len(), 7, "{class:?}");
 }
