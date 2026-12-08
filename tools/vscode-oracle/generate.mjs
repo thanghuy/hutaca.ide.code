@@ -17,6 +17,7 @@ import { generateTextModel } from './text-model.mjs';
 import { generateCursor } from './cursor.mjs';
 import { generateDecorations } from './decorations.mjs';
 import { generateDiff } from './diff.mjs';
+import { generateSearch } from './search.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -247,4 +248,5 @@ for (const d of disagreements) {
 await generateTextModel({ vscode, commit, dir, out: join(dirname(out), 'text_model.json') });
 await generateDecorations({ vscode, commit, dir, out: join(dirname(out), 'decorations.json') });
 await generateDiff({ vscode, commit, dir, out: join(dirname(out), 'diff.json') });
+await generateSearch({ vscode, commit, dir, out: join(dirname(out), 'search.json') });
 await generateCursor({ vscode, commit, dir, out: join(dirname(out), 'cursor.json') });

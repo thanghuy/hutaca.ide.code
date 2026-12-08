@@ -109,6 +109,21 @@ file fixture: chỗ nào đổi là chỗ VS Code đổi hành vi.
 4. Văn bản chỉ dùng ký tự BMP: diff ký tự của VS Code chạy trên đơn vị UTF-16 và có thể cắt đôi cặp surrogate,
    còn API Rust trả cột byte (cột cắt giữa ký tự được làm tròn ra mép ký tự).
 
+### Tìm kiếm (`search.mjs`, fixture `search.json`)
+
+1. **`TextModel` thật của VS Code**: `findMatches`, `findNextMatch`, `findPreviousMatch`, đúng các hàm khung Find
+   gọi.
+2. **Ngẫu nhiên có seed**: 200 văn bản (LF hoặc CRLF, có `é`, `中`, emoji) × 30 truy vấn: chuỗi thường (lấy từ
+   văn bản, đổi hoa thường, hoặc tự đặt), regex trong một danh sách (nhóm, nhóm có tên và `\k<n>`, neo `^`/`$`,
+   lookaround, `\b`, `\n`, khớp rỗng, `\p{L}`, `\u{1F600}`, regex sai cú pháp), phân biệt hoa thường, nguyên
+   từ (bộ phân cách mặc định), lấy nhóm, vùng tìm, giới hạn kết quả, vị trí bắt đầu cho next/previous.
+3. **Hai đường tìm của VS Code**: với chuỗi thường một dòng, `TextModel.findNextMatch` tìm theo cách riêng (từ vị
+   trí bắt đầu như thể đó là đầu dòng, rồi từ đầu file tới hết dòng đó), khác `TextModelSearch.findNextMatch` khi
+   tìm nguyên từ bắt đầu giữa một từ. Rust làm theo model; oracle hay đặt vị trí bắt đầu đúng chỗ lấy chuỗi để
+   phủ trường hợp này.
+4. Regex chạy với cờ `u` như VS Code: `JsRegex` đọc mẫu theo cú pháp đó (`\u{...}`, `\p{...}`, ngoặc lẻ và
+   escape lạ là lỗi, khi đó không tìm thấy gì).
+
 Code test của VS Code import `sinon` nhưng không gọi tới: bundle thay bằng module rỗng.
 
 Offset và cột trong fixture theo kiểu VS Code: đơn vị UTF-16, dòng và cột đếm từ 1. Test Rust đổi sang byte
