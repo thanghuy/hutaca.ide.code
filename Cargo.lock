@@ -1425,6 +1425,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hutaca-text"
+version = "0.1.2"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "icu_collections"
 version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

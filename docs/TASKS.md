@@ -111,7 +111,17 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Script cài debugger: `scripts/install-debuggers.sh` (macOS/Linux), `.ps1` (Windows)
 - [ ] Gói cài: `.dmg` ký số, `.msi`, AppImage/Flatpak
 
-## 8. Kiểm tra
+## 8. Lõi editor (giai đoạn 1 của [PLAN-vscode-rust](PLAN-vscode-rust.md))
+
+- [x] M0: `tools/vscode-oracle` chạy mã nguồn VS Code (ghim `a0a27bd3`) để sinh đáp án; biến 74 test của `pieceTreeTextBuffer.test.ts` thành dữ liệu, thêm 36 kịch bản ngẫu nhiên có seed và 38 trường hợp dựng buffer; đối chiếu từng câu trả lời của VS Code với chính văn bản (tìm ra 2 lỗi của VS Code)
+- [x] M1: `crates/text`: piece table (buffer gốc chỉ đọc + buffer thêm vào), treap, `\r\n` không bao giờ bị tách giữa hai piece, gõ liên tiếp nối vào một piece; bộ dựng (BOM, EOL theo đa số, chuẩn hoá); dòng/cột ↔ offset theo byte UTF-8. Test: 664 trạng thái khớp VS Code, fuzz 150 seed × 200 thao tác so với `String`, 20 000 thao tác trên file 1 MB
+- [ ] M2: edit stack, undo/redo theo nhóm
+- [ ] M3: cursor, multi-cursor, `language-configuration.json`
+- [ ] M4: decoration đi theo khi sửa
+- [ ] M5: diff, tìm kiếm trong model
+- [ ] M6: editor của Hutaca dùng `crates/text`
+
+## 9. Kiểm tra
 
 - [x] Test đơn vị: rpc 5, core 48 (lệnh soạn thảo, thay thế, thao tác file, chọn công cụ format, ánh xạ dòng sau format, cấu hình chuẩn, bỏ dấu tiếng Việt, ví dụ settings trong README), runner 6 (cả Prettier và `dotnet format` thật, tự bỏ qua khi máy không có), lsp 5 (formatting với server giả), dap 3, term 8 (shell thật: lệnh, resize, Ctrl+C, scrollback, phím), app 30 (format giữ breakpoint, format khi lưu, bỏ kết quả cũ, tạo cấu hình, bảng lệnh; đồng bộ với đĩa, thay thế, Explorer tạo/đổi tên/xoá, tab, đi tới dòng, phím editor chạy qua egui thật; workspace mẫu `examples/onetech`: Ctrl+F12, F12, từ khoá, breakpoint đi theo dòng, tìm trong file, run + Problems theo cấu hình, Stop, chương trình thiếu, terminal, đóng tab chưa lưu)
 - [x] Test với language server thật (`crates/lsp/tests/real_servers.rs`, tự bỏ qua khi máy không có)

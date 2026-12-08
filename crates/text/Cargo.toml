@@ -1,0 +1,12 @@
+[package]
+name = "hutaca-text"
+description = "Text buffer for Hutaca IDE: a piece table with VS Code's semantics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+serde_json.workspace = true
