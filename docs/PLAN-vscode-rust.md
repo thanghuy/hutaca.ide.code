@@ -228,7 +228,7 @@ Các mốc của giai đoạn 0 + 1:
 | M3 ✅ | Cursor + selection + multi-cursor, thao tác từ, `language-configuration.json` (auto-close, onEnterRules, indent) | Qua test `cursor.test.ts` phần chọn lọc + 963 kịch bản (37 719 bước) chạy trên editor thật của VS Code, có cấu hình TypeScript và Python: `crates/text/src/cursor` |
 | M4 ✅ | Decoration trên interval tree (đi theo khi sửa) | 280 kịch bản (11 550 bước) khớp `TextModel` thật của VS Code: thêm/thay/xoá decoration, sửa nhiều chỗ, undo/redo, đổi EOL; Breakpoint và Problems của Hutaca đi theo code khi sửa: `crates/text/src/decorations.rs`, `crates/core/src/follow.rs` |
 | M5 ✅ | Diff (`defaultLinesDiffComputer`), tìm kiếm trong model | 58 fixture diff của chính VS Code và 518 cặp ngẫu nhiên khớp (thay đổi theo dòng, theo ký tự, khối di chuyển); 6000 truy vấn tìm kiếm khớp `TextModel` của VS Code; Format và nạp lại từ đĩa giữ breakpoint bằng diff mới: `crates/text/src/diff`, `crates/text/src/search.rs`, `follow::LineMap` |
-| M6 | Thay `String` trong `Document` của Hutaca bằng `crates/text` | Toàn bộ test hiện có vẫn xanh |
+| M6 ✅ | Thay `String` trong `Document` của Hutaca bằng `crates/text` | Toàn bộ test hiện có vẫn xanh; editor tự vẽ thay `TextEdit` của egui, gõ/Enter/Tab/ngoặc/multi-cursor/undo đi qua `hutaca_text::Editor`: `crates/app/src/editor.rs` |
 
 ## 7. Rủi ro
 

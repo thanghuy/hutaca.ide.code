@@ -832,7 +832,7 @@ impl HutacaApp {
                 return;
             }
         };
-        let (revision, text, tool) = (doc.revision, doc.text.clone(), formatter.name());
+        let (revision, text, tool) = (doc.revision, doc.text().to_string(), formatter.name());
         let (tab_size, spaces) = match doc.indent.as_str() {
             "\t" => (4, false),
             unit => (unit.len(), true),
@@ -860,7 +860,7 @@ impl HutacaApp {
         let message: Option<String> = match result {
             // Typed on while it ran: the result is out of date.
             Ok(_) if self.docs[i].revision != revision => Some("{f} changed while formatting: run it again".into()),
-            Ok(text) if text != self.docs[i].text => {
+            Ok(text) if text != self.docs[i].text() => {
                 self.apply_format(i, text);
                 (!then_save).then(|| "Formatted {f} with {t}".into())
             }
@@ -878,7 +878,7 @@ impl HutacaApp {
 
     /// One edit; breakpoints and the cursor follow their lines.
     fn apply_format(&mut self, i: usize, text: String) {
-        let mapper = hutaca_core::follow::LineMap::new(&self.docs[i].text, &text);
+        let mapper = hutaca_core::follow::LineMap::new(self.docs[i].text(), &text);
         let (line, column) = self.docs[i].cursor;
         let old_line = self.docs[i].line_text(line).to_string();
         self.docs[i].set_text(text);
@@ -896,7 +896,7 @@ impl HutacaApp {
             // Same place in the line's text when its indentation changed.
             let indent = |t: &str| t.chars().take_while(|c| c.is_whitespace()).count();
             let new_line = mapper.line(line);
-            let (was, now) = (indent(&old_line), indent(self.docs[i].line_text(new_line)));
+            let (was, now) = (indent(&old_line), indent(&self.docs[i].line_text(new_line)));
             let column = if column >= was { column - was + now } else { column.min(now) };
             self.docs[i].goto = Some((new_line, column));
         }
@@ -1230,7 +1230,7 @@ impl HutacaApp {
         }
         if let Some(c) = self.lsp_client(family) {
             let d = &mut self.docs[doc_index];
-            let _ = c.did_open(&d.path, d.lang.lsp_id(), &d.text);
+            let _ = c.did_open(&d.path, d.lang.lsp_id(), d.text());
             d.lsp_revision = d.revision;
             return;
         }
@@ -1257,9 +1257,9 @@ impl HutacaApp {
         let d = &mut self.docs[i];
         if d.lsp_revision != d.revision {
             if client.is_open(&d.path) {
-                let _ = client.did_change(&d.path, &d.text);
+                let _ = client.did_change(&d.path, d.text());
             } else {
-                let _ = client.did_open(&d.path, d.lang.lsp_id(), &d.text);
+                let _ = client.did_open(&d.path, d.lang.lsp_id(), d.text());
             }
             d.lsp_revision = d.revision;
         }
@@ -1292,7 +1292,7 @@ impl HutacaApp {
 
     /// Unsaved editor text wins over the file on disk.
     fn reader(&self) -> impl Fn(&Path) -> Option<String> + Send + Sync + 'static {
-        let open: HashMap<PathBuf, String> = self.docs.iter().map(|d| (d.path.clone(), d.text.clone())).collect();
+        let open: HashMap<PathBuf, String> = self.docs.iter().map(|d| (d.path.clone(), d.text().to_string())).collect();
         move |p: &Path| open.get(p).cloned().or_else(|| std::fs::read_to_string(p).ok())
     }
 
@@ -1303,7 +1303,7 @@ impl HutacaApp {
         }
         let doc = &self.docs[i];
         let offset = doc.cursor_offset();
-        let Some((symbol, range)) = hutaca_core::text::word_at(&doc.text, offset) else {
+        let Some((symbol, range)) = hutaca_core::text::word_at(doc.text(), offset) else {
             self.toast("Put the cursor on a function name");
             return;
         };
@@ -1312,8 +1312,8 @@ impl HutacaApp {
             self.toast(text.replace("{w}", &symbol));
             return;
         }
-        let index = hutaca_core::LineIndex::new(&doc.text);
-        let (line, column) = index.position(&doc.text, range.start);
+        let index = hutaca_core::LineIndex::new(doc.text());
+        let (line, column) = index.position(doc.text(), range.start);
         let line_text = doc.line_text(line).to_string();
         let path = doc.path.clone();
         let family = doc.lang.family();
@@ -1734,7 +1734,7 @@ impl HutacaApp {
 
     pub fn open_find(&mut self) {
         let Some(d) = self.active_doc() else { return };
-        if let Some((word, _)) = hutaca_core::text::word_at(&d.text, d.cursor_offset()) {
+        if let Some((word, _)) = hutaca_core::text::word_at(d.text(), d.cursor_offset()) {
             self.find.query = word;
         }
         self.find.open = true;
@@ -1756,7 +1756,7 @@ impl HutacaApp {
             return;
         }
         let query_changed = self.find.key.as_ref().is_none_or(|k| k.0 != key.0 || k.2 != key.2 || k.3 != key.3);
-        self.find.matches = hutaca_core::text::find_all(&d.text, &key.2, key.3, FIND_LIMIT);
+        self.find.matches = hutaca_core::text::find_all(d.text(), &key.2, key.3, FIND_LIMIT);
         self.find.key = Some(key);
         if self.find.matches.is_empty() {
             self.find.current = None;
@@ -1805,7 +1805,7 @@ impl HutacaApp {
         let (Some(k), Some(i)) = (self.find.current, self.active) else { return };
         let Some(m) = self.find.matches.get(k).cloned() else { return };
         let with = self.find.replace.clone();
-        let text = hutaca_core::text::replace_ranges(&self.docs[i].text, std::slice::from_ref(&m), &with);
+        let text = hutaca_core::text::replace_ranges(self.docs[i].text(), std::slice::from_ref(&m), &with);
         self.edit_doc(i, text);
         self.refresh_find();
         let n = self.find.matches.len();
@@ -1821,11 +1821,11 @@ impl HutacaApp {
     pub fn replace_all(&mut self) {
         let Some(i) = self.active else { return };
         let ranges =
-            hutaca_core::text::find_all(&self.docs[i].text, &self.find.query, self.find.case_sensitive, usize::MAX);
+            hutaca_core::text::find_all(self.docs[i].text(), &self.find.query, self.find.case_sensitive, usize::MAX);
         if ranges.is_empty() {
             return;
         }
-        let text = hutaca_core::text::replace_ranges(&self.docs[i].text, &ranges, &self.find.replace);
+        let text = hutaca_core::text::replace_ranges(self.docs[i].text(), &ranges, &self.find.replace);
         self.edit_doc(i, text);
         self.refresh_find();
         let msg = "Replaced {n}".replace("{n}", &ranges.len().to_string());
@@ -1846,7 +1846,7 @@ impl HutacaApp {
     pub fn follow_edit(&mut self, path: &Path, old: &str) {
         self.move_breakpoints(path, old, hutaca_core::follow::follow_lines);
         let Some(doc) = self.docs.iter().find(|d| d.path == path) else { return };
-        let new = &doc.text;
+        let new = doc.text();
         for list in self.build_problems.values_mut() {
             hutaca_core::follow::follow_problems(list, path, old, new);
         }
@@ -1863,7 +1863,7 @@ impl HutacaApp {
     fn move_breakpoints(&mut self, path: &Path, old: &str, map: fn(&str, &str, &BTreeSet<usize>) -> BTreeSet<usize>) {
         let Some(set) = self.breakpoints.get(path) else { return };
         let Some(doc) = self.docs.iter().find(|d| d.path == path) else { return };
-        let moved = map(old, &doc.text, set);
+        let moved = map(old, doc.text(), set);
         if &moved == set {
             return;
         }
@@ -1974,7 +1974,7 @@ impl HutacaApp {
                     for i in 0..self.docs.len() {
                         if self.docs[i].lang.family() == family {
                             let d = &mut self.docs[i];
-                            let _ = client.did_open(&d.path, d.lang.lsp_id(), &d.text);
+                            let _ = client.did_open(&d.path, d.lang.lsp_id(), d.text());
                             d.lsp_revision = d.revision;
                         }
                     }
@@ -2489,7 +2489,7 @@ mod tests {
         let mut app = app();
         let file = example().join("backend/OneApi/Controllers/OrdersController.cs");
         app.open_file(&file, None);
-        let line = app.docs[0].text.lines().position(|l| l.contains("Task<IActionResult> GetOrders(")).unwrap();
+        let line = app.docs[0].text().lines().position(|l| l.contains("Task<IActionResult> GetOrders(")).unwrap();
         let col = app.docs[0].line_text(line).find("GetOrders").unwrap() + 3;
         app.docs[0].cursor = (line, col);
         app.apply(Action::ShowCallers);
@@ -2505,11 +2505,11 @@ mod tests {
         let mut app = app();
         let file = example().join("web-admin/src/app/orders/orders.component.ts");
         app.open_file(&file, None);
-        let line = app.docs[0].text.lines().position(|l| l.contains("this.load();")).unwrap();
+        let line = app.docs[0].text().lines().position(|l| l.contains("this.load();")).unwrap();
         app.docs[0].cursor = (line, app.docs[0].line_text(line).find("load").unwrap());
         app.apply(Action::GoToDefinition);
         wait(&mut app, |a| a.list.is_none() && a.docs[0].goto.is_some());
-        let def = app.docs[0].text.lines().position(|l| l.trim_start().starts_with("load()")).unwrap();
+        let def = app.docs[0].text().lines().position(|l| l.trim_start().starts_with("load()")).unwrap();
         assert_eq!(app.docs[0].goto.map(|g| g.0), Some(def));
     }
 
@@ -2532,9 +2532,11 @@ mod tests {
         app.open_file(&file, None);
         app.apply(Action::ToggleBreakpoint(file.clone(), 0));
         app.apply(Action::ToggleBreakpoint(file.clone(), 3));
-        let old = app.docs[0].text.clone();
-        let at = app.docs[0].text.find('\n').unwrap() + 1;
-        app.docs[0].text.insert_str(at, "// one\n// two\n");
+        let old = app.docs[0].text().to_string();
+        let at = app.docs[0].text().find('\n').unwrap() + 1;
+        let mut new = old.clone();
+        new.insert_str(at, "// one\n// two\n");
+        app.docs[0].set_text(new);
         app.apply(Action::Edited(file.clone(), old));
         assert_eq!(app.breakpoint_lines().get(&file), Some(&vec![0, 5]));
     }
@@ -2555,9 +2557,11 @@ mod tests {
         };
         app.lsp_problems.insert(file.clone(), vec![problem(3, 2)]);
         app.build_problems.insert("build".into(), vec![problem(0, 0)]);
-        let old = app.docs[0].text.clone();
-        let at = app.docs[0].text.find('\n').unwrap() + 1;
-        app.docs[0].text.insert_str(at, "// one\n// two\n");
+        let old = app.docs[0].text().to_string();
+        let at = app.docs[0].text().find('\n').unwrap() + 1;
+        let mut new = old.clone();
+        new.insert_str(at, "// one\n// two\n");
+        app.docs[0].set_text(new);
         app.apply(Action::Edited(file.clone(), old));
         let lsp = &app.lsp_problems[&file][0];
         assert_eq!((lsp.line, lsp.column), (5, 2));
@@ -2570,7 +2574,7 @@ mod tests {
         let mut app = app();
         let file = example().join("backend/OneApi/Controllers/OrdersController.cs");
         app.open_file(&file, None);
-        let line = app.docs[0].text.lines().position(|l| l.contains("Latest(")).unwrap();
+        let line = app.docs[0].text().lines().position(|l| l.contains("Latest(")).unwrap();
         let col = app.docs[0].line_text(line).find("GetOrders").unwrap();
         app.docs[0].cursor = (line, col + 2);
         app.apply(Action::Find);
@@ -2716,7 +2720,7 @@ mod tests {
         let mut app = app();
         let file = example().join("backend/OneApi/Controllers/OrdersController.cs");
         app.open_file(&file, None);
-        let line = app.docs[0].text.lines().position(|l| l.contains("var orders")).unwrap();
+        let line = app.docs[0].text().lines().position(|l| l.contains("var orders")).unwrap();
         let col = app.docs[0].line_text(line).find("var").unwrap();
         app.docs[0].cursor = (line, col);
         app.apply(Action::GoToDefinition);
@@ -2728,8 +2732,8 @@ mod tests {
     fn dirty_tabs_ask_before_closing() {
         let mut app = app();
         app.open_file(&example().join("README.md"), None);
-        app.docs[0].text.push('x');
-        app.docs[0].revision += 1;
+        let text = format!("{}x", app.docs[0].text());
+        app.docs[0].set_text(text);
         app.apply(Action::CloseTab(0));
         assert_eq!(app.confirm_close, Some(0));
         app.apply(Action::ForceCloseTab(0));
@@ -2764,7 +2768,7 @@ mod tests {
         // Changed outside while the tab has no edits: it reloads, breakpoints follow.
         std::fs::write(&file, "new\na\nb\nc\n").unwrap();
         app.check_disk();
-        assert_eq!(app.docs[0].text, "new\na\nb\nc\n");
+        assert_eq!(app.docs[0].text(), "new\na\nb\nc\n");
         assert!(!app.docs[0].is_dirty());
         assert_eq!(app.breakpoints[&file].iter().copied().collect::<Vec<_>>(), vec![3]);
         app.check_disk();
@@ -2775,7 +2779,7 @@ mod tests {
         std::fs::write(&file, "theirs, longer\n").unwrap();
         app.check_disk();
         assert_eq!(app.docs[0].conflict, Some(Conflict::Changed));
-        assert_eq!(app.docs[0].text, "mine\n");
+        assert_eq!(app.docs[0].text(), "mine\n");
         app.apply(Action::SaveActive);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "theirs, longer\n");
         app.apply(Action::OverwriteDisk(0));
@@ -2788,7 +2792,7 @@ mod tests {
         std::fs::write(&file, "disk text\n").unwrap();
         app.check_disk();
         app.apply(Action::ReloadFromDisk(0));
-        assert_eq!(app.docs[0].text, "disk text\n");
+        assert_eq!(app.docs[0].text(), "disk text\n");
         assert_eq!(app.docs[0].conflict, None);
 
         // Deleted outside: marked; saving writes it again.
@@ -2819,11 +2823,11 @@ mod tests {
         app.refresh_find();
         assert_eq!(app.find.matches.len(), 3);
         app.apply(Action::ReplaceOne);
-        assert_eq!(app.docs[0].text, "orders(); Order();\norder();\n");
+        assert_eq!(app.docs[0].text(), "orders(); Order();\norder();\n");
         assert_eq!(app.find.current, Some(1), "on to the next match, not the replaced text");
         app.find.case_sensitive = true;
         app.apply(Action::ReplaceAll);
-        assert_eq!(app.docs[0].text, "orderss(); Order();\norders();\n");
+        assert_eq!(app.docs[0].text(), "orderss(); Order();\norders();\n");
         assert!(app.docs[0].is_dirty());
         app.apply(Action::CloseFind);
         assert!(!app.find.replace_open);
@@ -2947,7 +2951,7 @@ mod tests {
         app.apply(Action::FormatDocument);
         assert_eq!(app.formatting.get(&path), Some(&"Prettier"));
         wait(&mut app, |a| a.formatting.is_empty());
-        assert_eq!(app.docs[0].text, "// formatted\n  a();\n  b();\n  c();\n");
+        assert_eq!(app.docs[0].text(), "// formatted\n  a();\n  b();\n  c();\n");
         assert_eq!(app.breakpoints[&path], BTreeSet::from([2]), "the breakpoint follows b()");
         assert_eq!(app.docs[0].goto, Some((2, 4)), "so does the cursor, after \"  b(\"");
         assert!(app.docs[0].is_dirty(), "formatting doesn't save");
@@ -2957,7 +2961,7 @@ mod tests {
         app.apply(Action::FormatDocument);
         app.edit_doc(0, "typed();\n".into());
         wait(&mut app, |a| a.formatting.is_empty());
-        assert_eq!(app.docs[0].text, "typed();\n");
+        assert_eq!(app.docs[0].text(), "typed();\n");
         assert!(app.status.as_ref().unwrap().0.contains("changed while formatting"));
 
         // Format on save: written to .hutaca/settings.toml, then Ctrl+S formats first.

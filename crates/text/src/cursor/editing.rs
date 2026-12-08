@@ -1375,6 +1375,43 @@ impl Editor {
         (lines.len() == selections.len()).then(|| lines.into_iter().map(String::from).collect())
     }
 
+    // ---- Edits from outside the cursors ---------------------------------------------------------------------
+
+    /// Makes `edits` (byte ranges of the text as it is, not overlapping) as one undo step of their own: a
+    /// format, a replace all, the file read again from disk (`executeEdits` between undo stops). The cursors go
+    /// to `selections`, or else follow the edits. Undo puts the cursors back where they were. Edits out of the
+    /// text change nothing and return the error.
+    pub fn execute_edits(
+        &mut self,
+        edits: Vec<Edit>,
+        selections: Option<&[Selection]>,
+    ) -> Result<(), crate::EditError> {
+        let before = self.selections();
+        let mut markers = self.markers();
+        self.model.push_stack_element();
+        let end = selections.map(<[Selection]>::to_vec);
+        let (cursor, applied) = self.model.push_edits(Some(before), edits, |tree, applied| {
+            Some(end.unwrap_or_else(|| {
+                markers
+                    .iter_mut()
+                    .map(|m| {
+                        m.range.accept_all(&applied.content);
+                        m.selection(tree)
+                    })
+                    .collect()
+            }))
+        })?;
+        self.model.push_stack_element();
+        for a in &mut self.auto_closed {
+            a.accept_all(&applied.content);
+        }
+        self.prev_edit = EditOperationType::Other;
+        if let Some(selections) = cursor.filter(|s| !s.is_empty()) {
+            self.set_selections(&selections);
+        }
+        Ok(())
+    }
+
     // ---- Undo -----------------------------------------------------------------------------------------------
 
     pub fn undo(&mut self) {

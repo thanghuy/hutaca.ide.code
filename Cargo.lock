@@ -1407,6 +1407,7 @@ dependencies = [
  "hutaca-lsp",
  "hutaca-runner",
  "hutaca-term",
+ "hutaca-text",
  "rfd",
  "serde",
  "serde_json",
