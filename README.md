@@ -21,7 +21,7 @@ IDE nhẹ viết bằng Rust, chỉ để **chạy và debug** web (Angular, Rea
 - **Bảng lệnh** (Ctrl+Shift+P hoặc F1): mọi lệnh kèm phím tắt, gõ để lọc (gõ không dấu cũng được: "format chuan"). Cũng là chỗ tra phím tắt.
 - Explorer: chuột phải để tạo file / thư mục (gõ `a/b.ts` tạo luôn thư mục), đổi tên, xoá, copy đường dẫn; tab và breakpoint đi theo khi đổi tên. Chuột phải tab: đóng tab khác / bên phải / đã lưu, hiện trong Explorer.
 - Cửa sổ nhỏ: bấm lại icon đang chọn ở thanh trái để ẩn/hiện khung bên.
-- Giao diện tiếng Việt / English (menu workspace), nhớ workspace, tab đang mở, breakpoint và cấu hình đang chọn.
+- Giao diện tiếng Anh (một ngôn ngữ duy nhất); nhớ workspace, tab đang mở, breakpoint và cấu hình đang chọn.
 - macOS, Linux, Windows. Một file chạy ~15 MB, khởi động tức thì, vẽ bằng GPU (egui).
 
 ## Cài và chạy

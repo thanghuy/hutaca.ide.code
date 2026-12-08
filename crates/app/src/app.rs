@@ -29,21 +29,6 @@ const LSP_SYNC_DELAY: Duration = Duration::from_millis(300);
 /// How often open files are compared with the disk while the window has focus.
 pub const DISK_CHECK_EVERY: Duration = Duration::from_millis(1500);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum Lang {
-    #[default]
-    En,
-    Vi,
-}
-
-impl Lang {
-    pub fn from_env() -> Self {
-        let vars = ["LC_ALL", "LC_MESSAGES", "LANG"];
-        let vi = vars.iter().filter_map(|v| std::env::var(v).ok()).any(|v| v.to_lowercase().starts_with("vi"));
-        if vi { Lang::Vi } else { Lang::En }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Activity {
     Explorer,
@@ -263,7 +248,6 @@ pub enum Action {
     OpenFolder(PathBuf),
     Reload,
     EditLaunchFile,
-    SetLang(Lang),
     SelectFrame(usize),
     ExpandVariable(Vec<usize>),
     Search,
@@ -349,14 +333,12 @@ pub fn key_label(keys: &str) -> String {
 #[derive(Default, Serialize, Deserialize)]
 struct Persisted {
     root: Option<PathBuf>,
-    lang: Option<Lang>,
     selected_config: Option<String>,
     breakpoints: Vec<(PathBuf, Vec<usize>)>,
     open_files: Vec<PathBuf>,
 }
 
 pub struct HutacaApp {
-    pub lang: Lang,
     pub root: Option<PathBuf>,
     pub files: Vec<PathBuf>,
     pub rel_files: Vec<String>,
@@ -464,7 +446,6 @@ impl HutacaApp {
         let (job_tx, job_rx) = unbounded();
         let (debug_tx, debug_rx) = unbounded();
         Self {
-            lang: Lang::from_env(),
             root: None,
             files: Vec::new(),
             rel_files: Vec::new(),
@@ -531,9 +512,6 @@ impl HutacaApp {
     }
 
     fn apply_persisted(&mut self, p: Persisted, folder: Option<PathBuf>, skip_files: bool) {
-        if let Some(lang) = p.lang {
-            self.lang = lang;
-        }
         for (path, lines) in p.breakpoints {
             self.breakpoints.insert(path, lines.into_iter().collect());
         }
@@ -550,14 +528,6 @@ impl HutacaApp {
                     self.open_file(&f, None);
                 }
             }
-        }
-    }
-
-    /// Picks `en` or `vi` for the interface language.
-    pub fn l<'a>(&self, en: &'a str, vi: &'a str) -> &'a str {
-        match self.lang {
-            Lang::En => en,
-            Lang::Vi => vi,
         }
     }
 
@@ -661,7 +631,7 @@ impl HutacaApp {
             .as_ref()
             .and_then(|r| r.file_name())
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| self.l("No folder", "Chưa mở thư mục").to_string())
+            .unwrap_or_else(|| "No folder".to_string())
     }
 
     // ----- Files -------------------------------------------------------------
@@ -705,7 +675,7 @@ impl HutacaApp {
         match self.write_doc(i, force) {
             Ok(()) => {
                 let name = self.docs[i].file_name();
-                self.toast(format!("{} {name}", self.l("Saved", "Đã lưu")));
+                self.toast(format!("{} {name}", "Saved"));
                 self.refresh_git();
             }
             Err(e) => self.toast(e),
@@ -728,7 +698,7 @@ impl HutacaApp {
         if let Some(e) = failed {
             self.toast(e);
         } else {
-            let msg = self.l("Saved {n} files", "Đã lưu {n} file").replace("{n}", &saved.to_string());
+            let msg = "Saved {n} files".replace("{n}", &saved.to_string());
             self.toast(msg);
         }
         if saved > 0 {
@@ -740,13 +710,12 @@ impl HutacaApp {
         let Some(doc) = self.docs.get(i) else { return Ok(()) };
         let name = doc.file_name();
         if doc.conflict == Some(Conflict::Changed) && !force {
-            let msg = self
-                .l("{f} changed on disk: choose Reload or Overwrite", "{f} đã đổi trên đĩa: chọn Nạp lại hoặc Ghi đè");
+            let msg = "{f} changed on disk: choose Reload or Overwrite";
             return Err(msg.replace("{f}", &name));
         }
         let recreated = doc.conflict == Some(Conflict::Deleted);
         if let Err(e) = self.docs[i].save() {
-            return Err(format!("{} {name}: {e}", self.l("Can't save", "Không lưu được")));
+            return Err(format!("{} {name}: {e}", "Can't save"));
         }
         let path = self.docs[i].path.clone();
         if let Some(c) = self.lsp_client(Language::from_path(&path).family()) {
@@ -837,14 +806,14 @@ impl HutacaApp {
             Pick::Missing(hint) if then_save => {
                 if !self.format_hint_shown {
                     self.format_hint_shown = true;
-                    let msg = self.l("Not formatted, nothing installed: {h}", "Chưa format được, chưa cài: {h}");
+                    let msg = "Not formatted, nothing installed: {h}";
                     self.toast(msg.replace("{h}", hint));
                 }
                 self.save(i, false);
                 return;
             }
             Pick::Missing(hint) => {
-                let msg = self.l("No formatter installed. Install {h}", "Chưa cài công cụ format. Cài {h}");
+                let msg = "No formatter installed. Install {h}";
                 self.toast(msg.replace("{h}", hint));
                 return;
             }
@@ -853,13 +822,12 @@ impl HutacaApp {
                 return;
             }
             Pick::Off => {
-                let msg =
-                    self.l("Formatting is off for this kind of file ({f})", "Format đang tắt cho loại file này ({f})");
+                let msg = "Formatting is off for this kind of file ({f})";
                 self.toast(msg.replace("{f}", format::SETTINGS_FILE));
                 return;
             }
             Pick::Unsupported => {
-                let msg = self.l("Hutaca doesn't format {f} files", "Hutaca không format file {f}");
+                let msg = "Hutaca doesn't format {f} files";
                 self.toast(msg.replace("{f}", self.docs[i].lang.name()));
                 return;
             }
@@ -891,15 +859,13 @@ impl HutacaApp {
         let name = self.docs[i].file_name();
         let message: Option<String> = match result {
             // Typed on while it ran: the result is out of date.
-            Ok(_) if self.docs[i].revision != revision => Some(
-                self.l("{f} changed while formatting: run it again", "{f} vừa sửa trong lúc format: chạy lại").into(),
-            ),
+            Ok(_) if self.docs[i].revision != revision => Some("{f} changed while formatting: run it again".into()),
             Ok(text) if text != self.docs[i].text => {
                 self.apply_format(i, text);
-                (!then_save).then(|| self.l("Formatted {f} with {t}", "Đã format {f} bằng {t}").into())
+                (!then_save).then(|| "Formatted {f} with {t}".into())
             }
-            Ok(_) => (!then_save).then(|| self.l("{f} is already formatted ({t})", "{f} đã đúng format ({t})").into()),
-            Err(e) => Some(self.l("{t} couldn't format {f}: {e}", "{t} không format được {f}: {e}").replace("{e}", &e)),
+            Ok(_) => (!then_save).then(|| "{f} is already formatted ({t})".into()),
+            Err(e) => Some("{t} couldn't format {f}: {e}".replace("{e}", &e)),
         };
         if then_save {
             self.save(i, false);
@@ -946,8 +912,8 @@ impl HutacaApp {
         match format::save_settings(&root, &self.settings) {
             Ok(_) => {
                 let msg = match self.settings.format.on_save {
-                    true => self.l("Format on save: on", "Format khi lưu: bật"),
-                    false => self.l("Format on save: off", "Format khi lưu: tắt"),
+                    true => "Format on save: on",
+                    false => "Format on save: off",
                 };
                 self.toast(msg);
             }
@@ -964,12 +930,12 @@ impl HutacaApp {
         match format::write_standard_configs(&root, &self.files) {
             Ok((written, kept)) => {
                 let mut msg = if written.is_empty() {
-                    self.l("Nothing written", "Không ghi file nào").to_string()
+                    "Nothing written".to_string()
                 } else {
-                    format!("{} {}", self.l("Created", "Đã tạo"), written.join(", "))
+                    format!("{} {}", "Created", written.join(", "))
                 };
                 if !kept.is_empty() {
-                    msg += &format!("; {} {}", self.l("kept", "giữ nguyên"), kept.join(", "));
+                    msg += &format!("; {} {}", "kept", kept.join(", "));
                 }
                 self.toast(msg);
                 self.rescan();
@@ -996,94 +962,83 @@ impl HutacaApp {
     pub fn palette_commands(&self) -> Vec<PaletteCommand> {
         use Action as A;
         let doc = self.active_doc();
-        let on_save =
-            if self.settings.format.on_save { self.l("on", "đang bật") } else { self.l("off", "đang tắt") };
+        let on_save = if self.settings.format.on_save { "on" } else { "off" };
         let mut rows: Vec<(String, &str, Action)> = Vec::new();
-        let mut add = |en: &str, vi: &str, keys: &'static str, action: Action| {
-            rows.push((self.l(en, vi).to_string(), keys, action));
+        let mut add = |label: &str, keys: &'static str, action: Action| {
+            rows.push((label.to_string(), keys, action));
         };
         if let Some(d) = doc {
-            add("Format Document", "Format file", "Shift+Alt+F", A::FormatDocument);
-            add("Save", "Lưu", "Mod+S", A::SaveActive);
+            add("Format Document", "Shift+Alt+F", A::FormatDocument);
+            add("Save", "Mod+S", A::SaveActive);
             if let Some(t) = self.active {
-                add("Close Tab", "Đóng tab", "Mod+W", A::CloseTab(t));
+                add("Close Tab", "Mod+W", A::CloseTab(t));
             }
-            add("Go to Line…", "Đi tới dòng…", "Ctrl+G", A::GoToLine);
-            add("Find", "Tìm trong file", "Mod+F", A::Find);
+            add("Go to Line…", "Ctrl+G", A::GoToLine);
+            add("Find", "Mod+F", A::Find);
             let replace = if cfg!(target_os = "macos") { "Alt+Mod+F" } else { "Ctrl+H" };
-            add("Replace", "Thay thế", replace, A::FindReplace);
-            add("Go to Definition", "Đi tới định nghĩa", "F12", A::GoToDefinition);
-            add("Show Callers", "Xem nơi gọi", "Ctrl+F12", A::ShowCallers);
-            add("Toggle Breakpoint", "Bật/tắt breakpoint", "F9", A::ToggleBreakpoint(d.path.clone(), d.cursor.0));
-            for (en, vi, keys, c) in [
-                ("Toggle Line Comment", "Comment / bỏ comment dòng", "Mod+/", Command::ToggleComment),
-                ("Move Line Up", "Chuyển dòng lên", "Alt+↑", Command::MoveUp),
-                ("Move Line Down", "Chuyển dòng xuống", "Alt+↓", Command::MoveDown),
-                ("Copy Line Up", "Nhân đôi dòng lên", "Shift+Alt+↑", Command::DuplicateUp),
-                ("Copy Line Down", "Nhân đôi dòng xuống", "Shift+Alt+↓", Command::DuplicateDown),
-                ("Delete Line", "Xoá dòng", "Mod+Shift+K", Command::DeleteLines),
-                ("Insert Line Below", "Chèn dòng bên dưới", "Mod+Enter", Command::InsertLineBelow),
-                ("Insert Line Above", "Chèn dòng bên trên", "Mod+Shift+Enter", Command::InsertLineAbove),
-                ("Select Line", "Chọn dòng", "Mod+L", Command::SelectLine),
-                ("Indent Line", "Thụt lề", "Mod+]", Command::IndentLines),
-                ("Outdent Line", "Bớt thụt lề", "Mod+[", Command::Outdent),
+            add("Replace", replace, A::FindReplace);
+            add("Go to Definition", "F12", A::GoToDefinition);
+            add("Show Callers", "Ctrl+F12", A::ShowCallers);
+            add("Toggle Breakpoint", "F9", A::ToggleBreakpoint(d.path.clone(), d.cursor.0));
+            for (label, keys, c) in [
+                ("Toggle Line Comment", "Mod+/", Command::ToggleComment),
+                ("Move Line Up", "Alt+↑", Command::MoveUp),
+                ("Move Line Down", "Alt+↓", Command::MoveDown),
+                ("Copy Line Up", "Shift+Alt+↑", Command::DuplicateUp),
+                ("Copy Line Down", "Shift+Alt+↓", Command::DuplicateDown),
+                ("Delete Line", "Mod+Shift+K", Command::DeleteLines),
+                ("Insert Line Below", "Mod+Enter", Command::InsertLineBelow),
+                ("Insert Line Above", "Mod+Shift+Enter", Command::InsertLineAbove),
+                ("Select Line", "Mod+L", Command::SelectLine),
+                ("Indent Line", "Mod+]", Command::IndentLines),
+                ("Outdent Line", "Mod+[", Command::Outdent),
             ] {
-                add(en, vi, keys, A::EditorCommand(c));
+                add(label, keys, A::EditorCommand(c));
             }
         }
         if self.docs.len() > 1 {
-            add("Next Tab", "Tab sau", "Ctrl+Tab", A::NextTab);
-            add("Previous Tab", "Tab trước", "Ctrl+Shift+Tab", A::PreviousTab);
+            add("Next Tab", "Ctrl+Tab", A::NextTab);
+            add("Previous Tab", "Ctrl+Shift+Tab", A::PreviousTab);
         }
         if self.docs.iter().any(Document::is_dirty) {
-            add("Save All", "Lưu tất cả", "Mod+Alt+S", A::SaveAll);
+            add("Save All", "Mod+Alt+S", A::SaveAll);
         }
         if self.root.is_some() {
-            let label = (format!("Toggle Format on Save ({on_save})"), format!("Bật/tắt format khi lưu ({on_save})"));
-            add(&label.0, &label.1, "", A::ToggleFormatOnSave);
-            add(
-                "Create Standard Format Config (.editorconfig, .prettierrc.json)",
-                "Tạo cấu hình format chuẩn (.editorconfig, .prettierrc.json)",
-                "",
-                A::CreateFormatConfig,
-            );
-            add("Open Settings (.hutaca/settings.toml)", "Mở cài đặt (.hutaca/settings.toml)", "", A::EditSettings);
-            add("Go to File…", "Mở file…", "Mod+P", A::QuickOpen);
-            add("Search in Files", "Tìm trong workspace", "Mod+Shift+F", A::ShowActivity(Activity::Search));
-            add("Run", "Chạy", "Ctrl+F5", A::Run(self.selected_config));
-            add("Start Debugging", "Bắt đầu debug", "F5", A::Debug(self.selected_config));
-            add("Edit launch.json", "Sửa launch.json", "", A::EditLaunchFile);
-            add("Reload Workspace", "Tải lại workspace", "", A::Reload);
+            add(&format!("Toggle Format on Save ({on_save})"), "", A::ToggleFormatOnSave);
+            add("Create Standard Format Config (.editorconfig, .prettierrc.json)", "", A::CreateFormatConfig);
+            add("Open Settings (.hutaca/settings.toml)", "", A::EditSettings);
+            add("Go to File…", "Mod+P", A::QuickOpen);
+            add("Search in Files", "Mod+Shift+F", A::ShowActivity(Activity::Search));
+            add("Run", "Ctrl+F5", A::Run(self.selected_config));
+            add("Start Debugging", "F5", A::Debug(self.selected_config));
+            add("Edit launch.json", "", A::EditLaunchFile);
+            add("Reload Workspace", "", A::Reload);
         }
         if !self.procs.is_empty() || self.debug.is_some() {
-            add("Stop All", "Dừng tất cả", "Shift+F5", A::StopAll);
+            add("Stop All", "Shift+F5", A::StopAll);
         }
         if self.debug.as_ref().is_some_and(|d| d.stopped.is_some()) {
-            add("Continue", "Tiếp tục", "F5", A::Continue);
-            add("Step Over", "Bước qua", "F10", A::StepOver);
-            add("Step Into", "Bước vào", "F11", A::StepInto);
-            add("Step Out", "Bước ra", "Shift+F11", A::StepOut);
+            add("Continue", "F5", A::Continue);
+            add("Step Over", "F10", A::StepOver);
+            add("Step Into", "F11", A::StepInto);
+            add("Step Out", "Shift+F11", A::StepOut);
         }
-        add("Toggle Side Bar", "Ẩn/hiện khung bên", "Mod+B", A::ToggleSidebar);
-        add("Toggle Panel", "Ẩn/hiện khung dưới", "Mod+J", A::TogglePanel);
-        add("Show Explorer", "Mở Explorer", "Mod+Shift+E", A::ShowActivity(Activity::Explorer));
-        add("Show Run and Debug", "Mở Chạy & Debug", "Mod+Shift+D", A::ShowActivity(Activity::Run));
-        add("Show Source Control", "Mở Git", "Mod+Shift+G", A::ShowActivity(Activity::Git));
-        add("Show Terminal", "Mở Terminal", "Ctrl+`", A::ShowBottom(BottomTab::Terminal));
-        add("New Terminal", "Terminal mới", "", A::NewTerminal);
-        add("Show Problems", "Mở Problems", "", A::ShowBottom(BottomTab::Problems));
-        add("Open Folder…", "Mở thư mục…", "Mod+O", A::OpenFolderDialog);
-        match self.lang {
-            Lang::En => add("Language: Tiếng Việt", "", "", A::SetLang(Lang::Vi)),
-            Lang::Vi => add("", "Ngôn ngữ: English", "", A::SetLang(Lang::En)),
-        }
+        add("Toggle Side Bar", "Mod+B", A::ToggleSidebar);
+        add("Toggle Panel", "Mod+J", A::TogglePanel);
+        add("Show Explorer", "Mod+Shift+E", A::ShowActivity(Activity::Explorer));
+        add("Show Run and Debug", "Mod+Shift+D", A::ShowActivity(Activity::Run));
+        add("Show Source Control", "Mod+Shift+G", A::ShowActivity(Activity::Git));
+        add("Show Terminal", "Ctrl+`", A::ShowBottom(BottomTab::Terminal));
+        add("New Terminal", "", A::NewTerminal);
+        add("Show Problems", "", A::ShowBottom(BottomTab::Problems));
+        add("Open Folder…", "Mod+O", A::OpenFolderDialog);
         rows.into_iter().map(|(label, keys, action)| PaletteCommand { label, keys: key_label(keys), action }).collect()
     }
 
     /// The palette's rows for what was typed, best first.
     pub fn palette_matches(&self, query: &str) -> Vec<PaletteCommand> {
         use hutaca_core::search::{fold_accents, fuzzy_score};
-        // Without accents or spaces: "format chuan" finds "Tạo cấu hình format chuẩn".
+        // Spaces and accents are ignored: "go line" finds "Go to Line…".
         let query: String = fold_accents(query).chars().filter(|c| !c.is_whitespace()).collect();
         let mut scored: Vec<(i64, usize, PaletteCommand)> = self
             .palette_commands()
@@ -1146,7 +1101,7 @@ impl HutacaApp {
             self.active = Some(i);
         }
         if kept_dirty > 0 {
-            let msg = self.l("{n} tabs with unsaved changes stay open", "{n} tab chưa lưu vẫn mở");
+            let msg = "{n} tabs with unsaved changes stay open";
             self.toast(msg.replace("{n}", &kept_dirty.to_string()));
         }
     }
@@ -1241,21 +1196,19 @@ impl HutacaApp {
         self.breakpoints.retain(|p, _| !p.starts_with(path));
         self.expanded.retain(|p| !p.starts_with(path));
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        self.toast(format!("{} {name}", self.l("Deleted", "Đã xoá")));
+        self.toast(format!("{} {name}", "Deleted"));
         self.rescan();
         self.refresh_git();
     }
 
     fn file_error(&self, e: &FileOpError) -> String {
         match e {
-            FileOpError::EmptyName => self.l("Type a name", "Nhập tên").to_string(),
-            FileOpError::BadName(n) => format!("{}: {n}", self.l("Not a valid name", "Tên không hợp lệ")),
-            FileOpError::Separator => {
-                self.l("A new name can't contain / or \\", "Tên mới không được chứa / hoặc \\").to_string()
-            }
+            FileOpError::EmptyName => "Type a name".to_string(),
+            FileOpError::BadName(n) => format!("{}: {n}", "Not a valid name"),
+            FileOpError::Separator => "A new name can't contain / or \\".to_string(),
             FileOpError::Exists(p) => {
                 let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                format!("{name} {}", self.l("already exists", "đã có"))
+                format!("{name} {}", "already exists")
             }
             FileOpError::Io(e) => e.clone(),
         }
@@ -1328,9 +1281,9 @@ impl HutacaApp {
     pub fn lsp_label(&self, family: Family) -> Option<(String, bool)> {
         let slot = self.lsp.get(&family)?;
         Some(match slot {
-            LspSlot::Starting => (self.l("starting…", "đang khởi động…").to_string(), false),
+            LspSlot::Starting => ("starting…".to_string(), false),
             LspSlot::Ready(c) => (c.name.clone(), c.is_alive()),
-            LspSlot::Missing => (self.l("text search", "tìm theo text").to_string(), false),
+            LspSlot::Missing => ("text search".to_string(), false),
             LspSlot::Failed(e) => (e.clone(), false),
         })
     }
@@ -1351,11 +1304,11 @@ impl HutacaApp {
         let doc = &self.docs[i];
         let offset = doc.cursor_offset();
         let Some((symbol, range)) = hutaca_core::text::word_at(&doc.text, offset) else {
-            self.toast(self.l("Put the cursor on a function name", "Đặt con trỏ vào tên hàm"));
+            self.toast("Put the cursor on a function name");
             return;
         };
         if doc.lang.is_keyword(&symbol) {
-            let text = self.l("«{w}» is a keyword, not a function", "«{w}» là từ khoá, không phải tên hàm");
+            let text = "«{w}» is a keyword, not a function";
             self.toast(text.replace("{w}", &symbol));
             return;
         }
@@ -1438,19 +1391,12 @@ impl HutacaApp {
     /// What to do when a command's program isn't installed (exit code 127).
     fn missing_program_hint(&self, program: &str) -> String {
         match program {
-            "dotnet" => self
-                .l("dotnet isn't on PATH: install the .NET SDK.", "Không có dotnet trong PATH: cài .NET SDK.")
-                .into(),
-            "ng" | "vite" | "next" | "react-scripts" => self
-                .l(
-                    "{p} isn't installed: run npm install in the project folder.",
-                    "Chưa có {p}: chạy npm install trong thư mục dự án.",
-                )
-                .replace("{p}", program),
-            "npm" | "npx" | "node" | "pnpm" | "yarn" => self
-                .l("{p} isn't on PATH: install Node.js.", "Không có {p} trong PATH: cài Node.js.")
-                .replace("{p}", program),
-            _ => self.l("{p} isn't on PATH.", "Không có {p} trong PATH.").replace("{p}", program),
+            "dotnet" => "dotnet isn't on PATH: install the .NET SDK.".into(),
+            "ng" | "vite" | "next" | "react-scripts" => {
+                "{p} isn't installed: run npm install in the project folder.".replace("{p}", program)
+            }
+            "npm" | "npx" | "node" | "pnpm" | "yarn" => "{p} isn't on PATH: install Node.js.".replace("{p}", program),
+            _ => "{p} isn't on PATH.".replace("{p}", program),
         }
     }
 
@@ -1466,7 +1412,7 @@ impl HutacaApp {
             return;
         }
         if self.procs.values().any(|p| p.config == config.name && p.kind == ProcKind::Run) {
-            self.toast(format!("{} {}", config.name, self.l("is already running", "đang chạy rồi")));
+            self.toast(format!("{} {}", config.name, "is already running"));
             return;
         }
         self.build_problems.remove(&config.name);
@@ -1519,7 +1465,7 @@ impl HutacaApp {
                 self.focus_terminal = true;
             }
             Err(e) => {
-                let msg = self.l("Can't start {shell}: {e}", "Không mở được {shell}: {e}");
+                let msg = "Can't start {shell}: {e}";
                 self.toast(msg.replace("{shell}", &spec.program).replace("{e}", &e.to_string()));
             }
         }
@@ -1560,7 +1506,7 @@ impl HutacaApp {
             if d.stopped.is_some() {
                 self.debug_continue();
             } else {
-                self.toast(self.l("A debug session is already running", "Đang có phiên debug"));
+                self.toast("A debug session is already running");
             }
             return;
         }
@@ -1581,15 +1527,16 @@ impl HutacaApp {
                     }
                 }
                 if !debugged {
-                    self.toast(self.l("Nothing to debug in this compound", "Không có gì để debug trong cấu hình này"));
+                    self.toast("Nothing to debug in this compound");
                 }
             }
             ConfigKind::DotNet => {
                 let Some(adapter) = self.netcoredbg.clone().or_else(hutaca_dap::find_netcoredbg) else {
-                    self.error("debug", self.l(
-                        "netcoredbg not found. Install it (scripts/install-debuggers.sh or .ps1) or put it on PATH.",
-                        "Không tìm thấy netcoredbg. Cài bằng scripts/install-debuggers.sh (hoặc .ps1) hoặc thêm vào PATH.",
-                    ).to_string());
+                    self.error(
+                        "debug",
+                        "netcoredbg not found. Install it (scripts/install-debuggers.sh or .ps1) or put it on PATH."
+                            .to_string(),
+                    );
                     return;
                 };
                 let project = config.debug.as_ref().and_then(|d| d.project.clone()).unwrap_or_default();
@@ -1607,10 +1554,7 @@ impl HutacaApp {
             }
             kind if kind.is_web() => {
                 let Some(adapter) = self.js_debug.clone().or_else(hutaca_dap::find_js_debug) else {
-                    self.error("debug", self.l(
-                        "js-debug not found. Install it with scripts/install-debuggers.sh (or .ps1), or set HUTACA_JS_DEBUG to dapDebugServer.js.",
-                        "Không tìm thấy js-debug. Cài bằng scripts/install-debuggers.sh (hoặc .ps1), hoặc đặt HUTACA_JS_DEBUG trỏ tới dapDebugServer.js.",
-                    ).to_string());
+                    self.error("debug", "js-debug not found. Install it with scripts/install-debuggers.sh (or .ps1), or set HUTACA_JS_DEBUG to dapDebugServer.js.".to_string());
                     return;
                 };
                 if !self.procs.values().any(|p| p.config == config.name && p.kind == ProcKind::Run) {
@@ -1628,7 +1572,7 @@ impl HutacaApp {
                     breakpoints: self.breakpoint_lines(),
                 };
                 self.debug = Some(DebugState::starting(&config.name));
-                self.info("debug", format!("{} {url}…", self.l("Waiting for", "Đang chờ")));
+                self.info("debug", format!("{} {url}…", "Waiting for"));
                 let (events, waker, name) = (self.debug_tx.clone(), self.waker.clone(), config.name.clone());
                 self.spawn_job(move || {
                     if !wait_for_url(&url, Duration::from_secs(180)) {
@@ -1640,7 +1584,7 @@ impl HutacaApp {
                     Job::DebugStarted { name, result: DebugSession::start(plan, events, waker) }
                 });
             }
-            _ => self.toast(self.l("This configuration has no debugger", "Cấu hình này không có debugger")),
+            _ => self.toast("This configuration has no debugger"),
         }
     }
 
@@ -1665,13 +1609,7 @@ impl HutacaApp {
             .map(|p| root.join(p))
             .or_else(|| csproj.as_deref().and_then(config::find_dotnet_output));
         let Some(dll) = dll else {
-            self.error(
-                "debug",
-                self.l(
-                    "Couldn't find the built .dll; set debug.program in .hutaca/launch.toml",
-                    "Không tìm thấy file .dll đã build; đặt debug.program trong .hutaca/launch.toml",
-                ),
-            );
+            self.error("debug", "Couldn't find the built .dll; set debug.program in .hutaca/launch.toml");
             self.debug = None;
             return;
         };
@@ -1729,7 +1667,7 @@ impl HutacaApp {
             if let Some(s) = d.session {
                 std::thread::spawn(move || s.stop());
             }
-            self.info("debug", self.l("Debugging stopped", "Đã dừng debug"));
+            self.info("debug", "Debugging stopped");
         }
         self.pending_debug = None;
     }
@@ -1890,7 +1828,7 @@ impl HutacaApp {
         let text = hutaca_core::text::replace_ranges(&self.docs[i].text, &ranges, &self.find.replace);
         self.edit_doc(i, text);
         self.refresh_find();
-        let msg = self.l("Replaced {n}", "Đã thay {n} chỗ").replace("{n}", &ranges.len().to_string());
+        let msg = "Replaced {n}".replace("{n}", &ranges.len().to_string());
         self.toast(msg);
     }
 
@@ -1954,12 +1892,12 @@ impl HutacaApp {
                     let code_text = code.map_or("—".to_string(), |c| c.to_string());
                     {
                         let (text, err) = if p.stopped {
-                            (self.l("stopped", "đã dừng").to_string(), false)
+                            ("stopped".to_string(), false)
                         } else if let Some(program) = missing_program(&p.command, &p.cwd, code) {
                             let hint = self.missing_program_hint(&program);
-                            (format!("{} {code_text}. {hint}", self.l("exited with code", "kết thúc, mã")), true)
+                            (format!("{} {code_text}. {hint}", "exited with code"), true)
                         } else {
-                            (format!("{} {code_text}", self.l("exited with code", "kết thúc, mã")), code != Some(0))
+                            (format!("{} {code_text}", "exited with code"), code != Some(0))
                         };
                         self.push_output(OutLine { source: p.config.as_str().into(), text, err });
                     }
@@ -1977,7 +1915,7 @@ impl HutacaApp {
             } else {
                 self.debug = None;
                 self.bottom_tab = BottomTab::Problems;
-                self.toast(self.l("Build failed — see Problems", "Build lỗi — xem Problems"));
+                self.toast("Build failed — see Problems");
             }
         }
 
@@ -1999,10 +1937,7 @@ impl HutacaApp {
                         .map(|(f, _)| *f)
                         .collect();
                     for f in dead {
-                        self.lsp.insert(
-                            f,
-                            LspSlot::Failed(self.l("language server stopped", "language server đã dừng").into()),
-                        );
+                        self.lsp.insert(f, LspSlot::Failed("language server stopped".into()));
                     }
                 }
             }
@@ -2073,7 +2008,7 @@ impl HutacaApp {
                     {
                         d.session = Some(session);
                         d.starting = false;
-                        self.info("debug", format!("{} {name}", self.l("Debugging", "Đang debug")));
+                        self.info("debug", format!("{} {name}", "Debugging"));
                     } else {
                         // Stopped while it was starting.
                         std::thread::spawn(move || session.stop());
@@ -2163,7 +2098,7 @@ impl HutacaApp {
             SessionEvent::Ended => {
                 if self.debug.as_ref().is_some_and(|d| d.session.as_ref().is_some_and(|s| !s.is_running())) {
                     self.debug = None;
-                    self.info("debug", self.l("Debug session ended", "Phiên debug đã kết thúc"));
+                    self.info("debug", "Debug session ended");
                 }
             }
         }
@@ -2229,7 +2164,7 @@ impl HutacaApp {
                 if path.is_dir() {
                     self.open_folder(path);
                 } else {
-                    let msg = self.l("Not a folder: {p}", "Không phải thư mục: {p}");
+                    let msg = "Not a folder: {p}";
                     self.toast(msg.replace("{p}", &path.display().to_string()));
                 }
             }
@@ -2245,7 +2180,6 @@ impl HutacaApp {
                 self.js_debug = hutaca_dap::find_js_debug();
             }
             Action::EditLaunchFile => self.edit_launch_file(),
-            Action::SetLang(l) => self.lang = l,
             Action::SelectFrame(i) => self.select_frame(i),
             Action::ExpandVariable(path) => self.expand_variable(path),
             Action::Search => self.run_search(),
@@ -2398,7 +2332,6 @@ impl HutacaApp {
     pub fn save_state(&self, storage: &mut dyn eframe::Storage) {
         let p = Persisted {
             root: self.root.clone(),
-            lang: Some(self.lang),
             selected_config: self.configs.get(self.selected_config).map(|c| c.name.clone()),
             breakpoints: self.breakpoints.iter().map(|(p, l)| (p.clone(), l.iter().copied().collect())).collect(),
             open_files: self.docs.iter().map(|d| d.path.clone()).collect(),
@@ -2516,7 +2449,6 @@ mod tests {
 
     fn app() -> HutacaApp {
         let mut app = HutacaApp::with_waker(Arc::new(|| {}));
-        app.lang = Lang::En;
         app.open_folder(example());
         app
     }
@@ -2779,7 +2711,6 @@ mod tests {
             std::fs::write(p, text).unwrap();
         }
         let mut app = HutacaApp::with_waker(Arc::new(|| {}));
-        app.lang = Lang::En;
         app.open_folder(dir.path().to_path_buf());
         (dir, app)
     }
@@ -3056,10 +2987,11 @@ mod tests {
             assert_eq!(keys("Show Explorer").as_deref(), Some("Ctrl+Shift+E"));
         }
         assert!(labels(&app, "zzzz").is_empty());
-        app.lang = Lang::Vi;
-        assert_eq!(labels(&app, "format chuan")[0], "Tạo cấu hình format chuẩn (.editorconfig, .prettierrc.json)");
-        assert_eq!(labels(&app, "di toi dong")[0], "Đi tới dòng…");
-        app.lang = Lang::En;
+        assert_eq!(
+            labels(&app, "standard format")[0],
+            "Create Standard Format Config (.editorconfig, .prettierrc.json)"
+        );
+        assert_eq!(labels(&app, "go line")[0], "Go to Line…");
 
         app.apply(Action::EditorCommand(Command::SelectLine));
         assert_eq!(app.docs[1].pending_command, Some(Command::SelectLine), "runs in the editor next frame");

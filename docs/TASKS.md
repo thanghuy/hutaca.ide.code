@@ -11,7 +11,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Giao diện egui/eframe (vẽ bằng GPU, một luồng UI, công việc nặng chạy ở luồng nền rồi đánh thức UI)
 - [x] Font kèm theo: Inter + JetBrains Mono (đủ dấu tiếng Việt, ligature `=>`), giấy phép OFL
 - [x] Icon vẽ bằng code (không cần ảnh, không lỗi font)
-- [x] Nhớ trạng thái: workspace, tab đang mở, breakpoint, cấu hình đang chọn, ngôn ngữ
+- [x] Nhớ trạng thái: workspace, tab đang mở, breakpoint, cấu hình đang chọn
 - [x] Dòng lệnh: `hutaca [THƯ MỤC] [FILE[:DÒNG]]…`, `--version`, `--help`
 - [x] CI: fmt, clippy, test, build release trên Ubuntu, macOS, Windows — xanh cả ba
 - [~] Release theo tag `v*` (Linux, macOS x64/arm64, Windows) — workflow có sẵn, chưa tag lần nào
@@ -23,7 +23,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 
 ## 2. Giao diện (theo ảnh thiết kế)
 
-- [x] Thanh tiêu đề: logo, tên, menu workspace (đổi thư mục, đổi ngôn ngữ Việt/Anh)
+- [x] Thanh tiêu đề: logo, tên, menu workspace (đổi thư mục)
 - [x] Viên "▸ OneApi · .NET ⌄" chọn cấu hình + ▶ Run, ▷ Debug, ■ Stop
 - [x] Thanh debug khi đang dừng: Continue, Step over/into/out, Stop
 - [x] Thanh hoạt động: Explorer, Search, Run (thanh cam bên trái), Git
@@ -104,7 +104,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 
 ## 7. Ngôn ngữ và nền tảng
 
-- [x] Tiếng Việt và English, đổi ngay trong app, mặc định theo `LANG`
+- [x] Giao diện chỉ tiếng Anh (bỏ chuyển ngôn ngữ Việt/Anh; không hỗ trợ nhiều ngôn ngữ)
 - [x] Linux (X11 + Wayland): build, test, chạy và chụp màn hình
 - [x] macOS, Windows: build và toàn bộ test qua CI (CI đã bắt và sửa 2 lỗi riêng của Windows: README có CRLF, `cmd` báo thiếu chương trình bằng mã 1)
 - [ ] Chạy thử giao diện thật trên macOS và Windows (CI chỉ build và test, không mở cửa sổ)

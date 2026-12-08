@@ -202,6 +202,34 @@ luôn và chạy được ngay theo 5.1.
 Bỏ AI làm tổng thời gian giảm từ ~2–3 năm còn **~1,5–2,5 năm**. Giai đoạn 3 cho ra giá trị sớm nhất,
 và Hutaca đã có sẵn một phần (nhận diện `.csproj` / Angular / Vite / Vue, netcoredbg, js-debug).
 
+### 6.1 Thứ tự làm (chốt 2026-12)
+
+Giao diện chỉ tiếng Anh, không hỗ trợ nhiều ngôn ngữ (đã bỏ chuyển Việt/Anh khỏi Hutaca). Không cần lớp i18n
+khi port: chuỗi của VS Code (`nls.localize`) giữ nguyên tiếng Anh.
+
+**Làm trước: giai đoạn 0 + 1 (lõi editor không giao diện), trong crate mới `crates/text`.**
+
+Lý do:
+- Mọi thứ phía sau đứng trên nó: editor vẽ bằng GPU, multi-cursor, decoration (breakpoint, gạch lỗi, dòng
+  debug), đồng bộ tăng dần với LSP, và sau này đồng bộ tài liệu với extension host.
+- Editor hiện tại của Hutaca dựa trên `egui::TextEdit` và `String`: sửa giữa file lớn phải chép cả chuỗi, không
+  có multi-cursor, phải tự vá (Tab xoá vùng chọn, tô màu cả file). Đây là chỗ yếu nhất so với VS Code.
+- Không phụ thuộc lựa chọn UI (egui hay GPUI), nên làm ngay được trong khi giai đoạn 2 còn cân nhắc.
+- Run & Debug (giai đoạn 3) Hutaca đã có khoảng 60%, không phải nút thắt; khung Chạy bên phải và Test Explorer
+  (theo bản demo) làm ở giai đoạn 2 khi dựng lại workbench.
+
+Các mốc của giai đoạn 0 + 1:
+
+| Mốc | Nội dung | Xong khi |
+|---|---|---|
+| M0 | Ghim VS Code `a0a27bd3`; công cụ chuyển test TS → bảng dữ liệu (input, thao tác, kết quả) | Chạy được bộ test mẫu |
+| M1 | Piece tree + bộ dựng (BOM, EOL, chuẩn hoá CRLF), tra dòng/cột ↔ offset | Qua test port từ `pieceTreeTextBuffer.test.ts` + fuzz đối chiếu với `String` |
+| M2 | Edit stack: áp nhiều edit một lần, undo/redo theo nhóm | Qua test `editStack` / `textModel` liên quan |
+| M3 | Cursor + selection + multi-cursor, thao tác từ, `language-configuration.json` (auto-close, onEnterRules, indent) | Qua test `cursor.test.ts` phần chọn lọc |
+| M4 | Decoration trên interval tree (đi theo khi sửa) | Breakpoint / Problems của Hutaca dùng được |
+| M5 | Diff (`defaultLinesDiffComputer`), tìm kiếm trong model | Format giữ breakpoint dùng diff mới |
+| M6 | Thay `String` trong `Document` của Hutaca bằng `crates/text` | Toàn bộ test hiện có vẫn xanh |
+
 ## 7. Rủi ro
 
 1. Giao thức extension host là API nội bộ, đổi theo từng bản: cần đồng bộ upstream và test hợp đồng.

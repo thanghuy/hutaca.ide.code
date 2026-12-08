@@ -12,7 +12,7 @@ use hutaca_core::lang::Family;
 use hutaca_core::workspace::{TreeNode, breadcrumb};
 use hutaca_core::{ConfigKind, Severity};
 
-use crate::app::{Action, Activity, BottomTab, HutacaApp, Lang, ListKind, PromptKind, VarNode};
+use crate::app::{Action, Activity, BottomTab, HutacaApp, ListKind, PromptKind, VarNode};
 use crate::editor::{self, Conflict, EditorAction, EditorState};
 use crate::icons::{self, Icon};
 use crate::termview;
@@ -381,14 +381,14 @@ impl HutacaApp {
 
                     // Workspace menu
                     let ws = dropdown(ui, Some(Icon::Files), &self.workspace_name(), None, theme::TEXT_WEAK, 0.0);
-                    let ws = ws.on_hover_text(self.l("Folder, language, settings", "Thư mục, ngôn ngữ, cài đặt"));
+                    let ws = ws.on_hover_text("Folder, language, settings");
                     egui::Popup::menu(&ws).width(300.0).show(|ui| {
-                        if ui.button(self.l("Open folder…  (Ctrl+O)", "Mở thư mục…  (Ctrl+O)")).clicked() {
+                        if ui.button("Open folder…  (Ctrl+O)").clicked() {
                             a.push(Action::OpenFolderDialog);
                             ui.close();
                         }
                         // Typed path: works where no folder dialog does (Linux without a desktop portal).
-                        let hint = self.l("or type a folder path, Enter", "hoặc gõ đường dẫn thư mục, Enter");
+                        let hint = "or type a folder path, Enter";
                         let r = ui.add(
                             TextEdit::singleline(&mut self.folder_input)
                                 .hint_text(hint)
@@ -400,22 +400,12 @@ impl HutacaApp {
                             ui.close();
                         }
                         ui.separator();
-                        if ui.button(self.l("Reload files and tools", "Tải lại file và công cụ")).clicked() {
+                        if ui.button("Reload files and tools").clicked() {
                             a.push(Action::Reload);
                             ui.close();
                         }
-                        if ui.button(self.l("Edit run configurations", "Sửa cấu hình chạy")).clicked() {
+                        if ui.button("Edit run configurations").clicked() {
                             a.push(Action::EditLaunchFile);
-                            ui.close();
-                        }
-                        ui.separator();
-                        ui.label(theme::caps(self.l("Language", "Ngôn ngữ")));
-                        if ui.selectable_label(self.lang == Lang::Vi, "Tiếng Việt").clicked() {
-                            a.push(Action::SetLang(Lang::Vi));
-                            ui.close();
-                        }
-                        if ui.selectable_label(self.lang == Lang::En, "English").clicked() {
-                            a.push(Action::SetLang(Lang::En));
                             ui.close();
                         }
                     });
@@ -440,13 +430,13 @@ impl HutacaApp {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let (name, kind) = match self.configs.get(self.selected_config) {
                         Some(c) => (c.name.clone(), Some(c.kind.label().to_string())),
-                        None => (self.l("No configuration", "Chưa có cấu hình").to_string(), None),
+                        None => ("No configuration".to_string(), None),
                     };
                     let running =
                         self.configs.get(self.selected_config).is_some_and(|c| self.is_config_running(&c.name));
                     let dot = if running { Some(Icon::Dot) } else { None };
                     let menu = dropdown(ui, dot, &name, kind.as_deref(), theme::GREEN, 170.0)
-                        .on_hover_text(self.l("Choose what Run and Debug start", "Chọn cấu hình để Run/Debug"));
+                        .on_hover_text("Choose what Run and Debug start");
                     egui::Popup::menu(&menu).width(menu.rect.width().max(220.0)).show(|ui| {
                         for (i, c) in self.configs.iter().enumerate() {
                             let mut job = egui::text::LayoutJob::default();
@@ -469,51 +459,21 @@ impl HutacaApp {
                             }
                         }
                         if self.configs.is_empty() {
-                            ui.label(
-                                RichText::new(self.l("No projects found", "Không tìm thấy project"))
-                                    .color(theme::TEXT_WEAK),
-                            );
+                            ui.label(RichText::new("No projects found").color(theme::TEXT_WEAK));
                         }
                     });
                     // A thin divider between the choice and the buttons.
                     let (sep, _) = ui.allocate_exact_size(vec2(9.0, 20.0), Sense::hover());
                     ui.painter().vline(sep.center().x, sep.y_range(), Stroke::new(1.0, theme::BORDER));
                     let has = !self.configs.is_empty();
-                    if icons::button_enabled(
-                        ui,
-                        has,
-                        Icon::Run,
-                        theme::GREEN,
-                        26.0,
-                        self.l("Run (Ctrl+F5)", "Chạy (Ctrl+F5)"),
-                    )
-                    .clicked()
-                    {
+                    if icons::button_enabled(ui, has, Icon::Run, theme::GREEN, 26.0, "Run (Ctrl+F5)").clicked() {
                         a.push(Action::Run(self.selected_config));
                     }
-                    if icons::button_enabled(
-                        ui,
-                        has,
-                        Icon::Debug,
-                        theme::ACCENT,
-                        26.0,
-                        self.l("Debug (F5)", "Debug (F5)"),
-                    )
-                    .clicked()
-                    {
+                    if icons::button_enabled(ui, has, Icon::Debug, theme::ACCENT, 26.0, "Debug (F5)").clicked() {
                         a.push(Action::Debug(self.selected_config));
                     }
                     let any = running || !self.procs.is_empty() || self.debug.is_some();
-                    if icons::button_enabled(
-                        ui,
-                        any,
-                        Icon::Stop,
-                        theme::RED,
-                        26.0,
-                        self.l("Stop all (Shift+F5)", "Dừng tất cả (Shift+F5)"),
-                    )
-                    .clicked()
-                    {
+                    if icons::button_enabled(ui, any, Icon::Stop, theme::RED, 26.0, "Stop all (Shift+F5)").clicked() {
                         a.push(Action::StopAll);
                     }
                 });
@@ -533,58 +493,26 @@ impl HutacaApp {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     if d.starting {
                         ui.add(egui::Spinner::new().size(16.0));
-                        ui.label(RichText::new(self.l("starting…", "đang khởi động…")).color(theme::TEXT_WEAK));
+                        ui.label(RichText::new("starting…").color(theme::TEXT_WEAK));
                         return;
                     }
                     if paused {
-                        if icons::button(
-                            ui,
-                            Icon::Continue,
-                            theme::BLUE,
-                            26.0,
-                            self.l("Continue (F5)", "Tiếp tục (F5)"),
-                        )
-                        .clicked()
-                        {
+                        if icons::button(ui, Icon::Continue, theme::BLUE, 26.0, "Continue (F5)").clicked() {
                             a.push(Action::Continue);
                         }
-                    } else if icons::button(ui, Icon::Stop, theme::BLUE, 26.0, self.l("Pause", "Tạm dừng")).clicked()
-                    {
+                    } else if icons::button(ui, Icon::Stop, theme::BLUE, 26.0, "Pause").clicked() {
                         a.push(Action::Pause);
                     }
-                    if icons::button_enabled(
-                        ui,
-                        paused,
-                        Icon::StepOver,
-                        theme::BLUE,
-                        26.0,
-                        self.l("Step over (F10)", "Bước qua (F10)"),
-                    )
-                    .clicked()
+                    if icons::button_enabled(ui, paused, Icon::StepOver, theme::BLUE, 26.0, "Step over (F10)").clicked()
                     {
                         a.push(Action::StepOver);
                     }
-                    if icons::button_enabled(
-                        ui,
-                        paused,
-                        Icon::StepInto,
-                        theme::BLUE,
-                        26.0,
-                        self.l("Step into (F11)", "Bước vào (F11)"),
-                    )
-                    .clicked()
+                    if icons::button_enabled(ui, paused, Icon::StepInto, theme::BLUE, 26.0, "Step into (F11)").clicked()
                     {
                         a.push(Action::StepInto);
                     }
-                    if icons::button_enabled(
-                        ui,
-                        paused,
-                        Icon::StepOut,
-                        theme::BLUE,
-                        26.0,
-                        self.l("Step out (Shift+F11)", "Bước ra (Shift+F11)"),
-                    )
-                    .clicked()
+                    if icons::button_enabled(ui, paused, Icon::StepOut, theme::BLUE, 26.0, "Step out (Shift+F11)")
+                        .clicked()
                     {
                         a.push(Action::StepOut);
                     }
@@ -605,9 +533,9 @@ impl HutacaApp {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 let items = [
-                    (Activity::Explorer, Icon::Files, self.l("Explorer", "Thư mục")),
-                    (Activity::Search, Icon::Search, self.l("Search (Ctrl+Shift+F)", "Tìm kiếm (Ctrl+Shift+F)")),
-                    (Activity::Run, Icon::RunPanel, self.l("Run & Debug", "Chạy & Debug")),
+                    (Activity::Explorer, Icon::Files, "Explorer"),
+                    (Activity::Search, Icon::Search, "Search (Ctrl+Shift+F)"),
+                    (Activity::Run, Icon::RunPanel, "Run & Debug"),
                     (Activity::Git, Icon::Git, "Git"),
                 ];
                 let mut chosen = None;
@@ -654,9 +582,9 @@ impl HutacaApp {
             .show(ui, |ui| {
                 // The panel's title row, with its actions on the right.
                 let title = match self.activity {
-                    Activity::Run => self.l("Run and Debug", "Chạy và Debug"),
-                    Activity::Explorer => self.l("Explorer", "Thư mục"),
-                    Activity::Search => self.l("Search", "Tìm kiếm"),
+                    Activity::Run => "Run and Debug",
+                    Activity::Explorer => "Explorer",
+                    Activity::Search => "Search",
                     Activity::Git => "Git",
                 };
                 ui.allocate_ui_with_layout(
@@ -674,27 +602,20 @@ impl HutacaApp {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
                             if self.activity == Activity::Run
-                                && icons::button(
-                                    ui,
-                                    Icon::Gear,
-                                    theme::TEXT_WEAK,
-                                    24.0,
-                                    self.l("Edit .hutaca/launch.toml", "Sửa .hutaca/launch.toml"),
-                                )
-                                .clicked()
+                                && icons::button(ui, Icon::Gear, theme::TEXT_WEAK, 24.0, "Edit .hutaca/launch.toml")
+                                    .clicked()
                             {
                                 a.push(Action::EditLaunchFile);
                             }
                             if matches!(self.activity, Activity::Run | Activity::Explorer | Activity::Git)
-                                && icons::button(ui, Icon::Refresh, theme::TEXT_WEAK, 24.0, self.l("Reload", "Tải lại"))
-                                    .clicked()
+                                && icons::button(ui, Icon::Refresh, theme::TEXT_WEAK, 24.0, "Reload").clicked()
                             {
                                 a.push(Action::Reload);
                             }
                             if self.activity == Activity::Explorer
                                 && let Some(dir) = self.new_item_folder()
                             {
-                                let tips = (self.l("New folder…", "Thư mục mới…"), self.l("New file…", "File mới…"));
+                                let tips = ("New folder…", "New file…");
                                 if icons::button(ui, Icon::NewFolder, theme::TEXT_WEAK, 24.0, tips.0).clicked() {
                                     a.push(Action::NewFolder(dir.clone()));
                                 }
@@ -716,19 +637,19 @@ impl HutacaApp {
     }
 
     fn run_view(&self, ui: &mut Ui, a: &mut Vec<Action>) {
-        ui.label(theme::caps(self.l("Configurations", "Cấu hình")));
+        ui.label(theme::caps("Configurations"));
         ui.add_space(4.0);
         if let Some(e) = &self.config_error {
             ui.label(RichText::new(e).color(theme::RED).size(theme::FS_SMALL));
         }
         if self.root.is_none() {
-            hint(ui, self.l("Open a folder to find its projects.", "Mở một thư mục để tìm các project."));
+            hint(ui, "Open a folder to find its projects.");
             ui.add_space(4.0);
-            if ui.button(self.l("Open folder…", "Mở thư mục…")).clicked() {
+            if ui.button("Open folder…").clicked() {
                 a.push(Action::OpenFolderDialog);
             }
         } else if self.configs.is_empty() {
-            hint(ui, self.l("No .csproj or package.json found.", "Không thấy .csproj hoặc package.json."));
+            hint(ui, "No .csproj or package.json found.");
         }
         ui.spacing_mut().item_spacing.y = 6.0;
         for (i, c) in self.configs.iter().enumerate() {
@@ -739,7 +660,7 @@ impl HutacaApp {
         if let Some(d) = &self.debug
             && d.stopped.is_some()
         {
-            section(ui, self.l("Call stack", "Call stack"));
+            section(ui, "Call stack");
             for (i, f) in d.frames.iter().enumerate() {
                 let file = f
                     .path
@@ -766,13 +687,13 @@ impl HutacaApp {
                     a.push(Action::SelectFrame(i));
                 }
             }
-            section(ui, self.l("Variables", "Biến"));
+            section(ui, "Variables");
             vars_tree(ui, &d.scopes, &mut Vec::new(), a);
         }
 
-        section(ui, self.l("Breakpoints", "Breakpoints"));
+        section(ui, "Breakpoints");
         if self.breakpoints.is_empty() {
-            hint(ui, self.l("Click left of a line number, or press F9.", "Click bên trái số dòng, hoặc bấm F9."));
+            hint(ui, "Click left of a line number, or press F9.");
         }
         for (path, lines) in &self.breakpoints {
             for &line in lines {
@@ -788,7 +709,7 @@ impl HutacaApp {
                         .selectable(false),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icons::button(ui, Icon::Close, theme::TEXT_FAINT, 18.0, self.l("Remove", "Xoá")).clicked() {
+                        if icons::button(ui, Icon::Close, theme::TEXT_FAINT, 18.0, "Remove").clicked() {
                             remove = true;
                         }
                     });
@@ -801,7 +722,7 @@ impl HutacaApp {
             }
         }
 
-        section(ui, self.l("Tools", "Công cụ"));
+        section(ui, "Tools");
         let tool = |ui: &mut Ui, name: &str, what: &str, ok: bool, tip: String| {
             row(ui, ("tool", name), false, |ui| {
                 dot(ui, if ok { theme::GREEN } else { theme::YELLOW });
@@ -814,18 +735,13 @@ impl HutacaApp {
                 );
                 if !ok {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(self.l("missing", "chưa cài")).color(theme::YELLOW).size(theme::FS_SMALL),
-                        );
+                        ui.label(RichText::new("missing").color(theme::YELLOW).size(theme::FS_SMALL));
                     });
                 }
             })
             .on_hover_text(tip);
         };
-        let missing = || {
-            self.l("Not installed: run scripts/install-debuggers", "Chưa cài: chạy scripts/install-debuggers")
-                .to_string()
-        };
+        let missing = || "Not installed: run scripts/install-debuggers".to_string();
         tool(
             ui,
             "netcoredbg",
@@ -900,19 +816,14 @@ impl HutacaApp {
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
-                                if icons::button(ui, Icon::Debug, theme::ACCENT, 28.0, self.l("Debug", "Debug"))
-                                    .clicked()
-                                {
+                                if icons::button(ui, Icon::Debug, theme::ACCENT, 28.0, "Debug").clicked() {
                                     a.push(Action::Debug(i));
                                 }
                                 if running {
-                                    if icons::button(ui, Icon::Stop, theme::RED, 28.0, self.l("Stop", "Dừng")).clicked()
-                                    {
+                                    if icons::button(ui, Icon::Stop, theme::RED, 28.0, "Stop").clicked() {
                                         a.push(Action::StopConfig(i));
                                     }
-                                } else if icons::button(ui, Icon::Run, theme::GREEN, 28.0, self.l("Run", "Chạy"))
-                                    .clicked()
-                                {
+                                } else if icons::button(ui, Icon::Run, theme::GREEN, 28.0, "Run").clicked() {
                                     a.push(Action::Run(i));
                                 }
                             });
@@ -932,14 +843,14 @@ impl HutacaApp {
         ui.label(theme::caps(&self.workspace_name()));
         ui.add_space(2.0);
         let Some(tree) = &self.tree else {
-            if ui.button(self.l("Open folder…", "Mở thư mục…")).clicked() {
+            if ui.button("Open folder…").clicked() {
                 a.push(Action::OpenFolderDialog);
             }
             return;
         };
         let active = self.active_doc().map(|d| d.path.clone());
         let mut toggled = Vec::new();
-        let menu = FileMenu { lang: self.lang, root: &tree.path };
+        let menu = FileMenu { root: &tree.path };
         for child in &tree.children {
             tree_node(ui, child, 0, &self.expanded, &mut toggled, active.as_deref(), &menu, a);
         }
@@ -963,8 +874,8 @@ impl HutacaApp {
     }
 
     fn search_view(&mut self, ui: &mut Ui, a: &mut Vec<Action>) {
-        let hint = self.l("Find in files", "Tìm trong các file");
-        let case_tip = self.l("Match case", "Phân biệt hoa thường");
+        let hint = "Find in files";
+        let case_tip = "Match case";
         // Right to left: the toggle first, then the field takes what is left,
         // so the row never asks the panel to grow.
         let row = vec2(ui.available_width(), ui.spacing().interact_size.y + 4.0);
@@ -982,7 +893,7 @@ impl HutacaApp {
         });
         if let Some(q) = &self.search.searched {
             ui.label(
-                RichText::new(format!("{} {} «{q}»", self.search.hits.len(), self.l("results for", "kết quả cho")))
+                RichText::new(format!("{} {} «{q}»", self.search.hits.len(), "results for"))
                     .color(theme::TEXT_WEAK)
                     .size(12.0),
             );
@@ -1003,16 +914,16 @@ impl HutacaApp {
 
     fn git_view(&self, ui: &mut Ui, a: &mut Vec<Action>) {
         let Some(g) = &self.git else {
-            ui.label(mono(self.l("Not a git repository", "Không phải git repository"), theme::TEXT_WEAK));
+            ui.label(mono("Not a git repository", theme::TEXT_WEAK));
             return;
         };
         ui.label(theme::strong(&g.branch, 14.0));
         if g.ahead + g.behind > 0 {
             ui.label(RichText::new(format!("↑{} ↓{}", g.ahead, g.behind)).color(theme::TEXT_WEAK));
         }
-        section(ui, self.l("Changes", "Thay đổi"));
+        section(ui, "Changes");
         if g.changes.is_empty() {
-            ui.label(mono(self.l("No changes", "Không có thay đổi"), theme::TEXT_WEAK));
+            ui.label(mono("No changes", theme::TEXT_WEAK));
         }
         for (status, path) in &g.changes {
             ui.horizontal(|ui| {
@@ -1076,25 +987,23 @@ impl HutacaApp {
                     let problems = self.all_problems();
                     let errors = problems.iter().filter(|p| matches!(p.severity, Severity::Error)).count();
                     let warnings = problems.iter().filter(|p| matches!(p.severity, Severity::Warning)).count();
-                    if item(ui, format!("⊗ {errors}   ⚠ {warnings}"), self.l("Problems", "Lỗi")).clicked() {
+                    if item(ui, format!("⊗ {errors}   ⚠ {warnings}"), "Problems").clicked() {
                         a.push(Action::ShowBottom(BottomTab::Problems));
                     }
                     if let Some(d) = &self.debug {
                         let state = if d.starting {
-                            self.l("starting debugger…", "đang khởi động debugger…").to_string()
+                            "starting debugger…".to_string()
                         } else if let Some(s) = &d.stopped {
-                            format!("{}: {}", self.l("Paused", "Tạm dừng"), s.reason)
+                            format!("{}: {}", "Paused", s.reason)
                         } else {
-                            self.l("Debugging", "Đang debug").to_string()
+                            "Debugging".to_string()
                         };
                         item(ui, format!("● {state}"), "");
                     } else {
                         let mut running: Vec<&str> = self.procs.values().map(|p| p.config.as_str()).collect();
                         running.sort_unstable();
                         running.dedup();
-                        if !running.is_empty()
-                            && item(ui, format!("▶ {}", running.join(", ")), self.l("Running", "Đang chạy")).clicked()
-                        {
+                        if !running.is_empty() && item(ui, format!("▶ {}", running.join(", ")), "Running").clicked() {
                             a.push(Action::ShowBottom(BottomTab::Output));
                         }
                     }
@@ -1102,23 +1011,23 @@ impl HutacaApp {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         let Some(d) = self.active_doc() else { return };
                         if let Some(tool) = self.formatting.get(&d.path) {
-                            item(ui, format!("⟳ {} {tool}…", self.l("Formatting with", "Đang format bằng")), "");
+                            item(ui, format!("⟳ {} {tool}…", "Formatting with"), "");
                         }
                         let family = d.lang.family();
                         let lang = d.lang.name();
                         let (line, col) = (d.cursor.0 + 1, d.cursor.1 + 1);
                         let indent = if d.indent.starts_with('\t') {
-                            self.l("Tabs", "Tab").to_string()
+                            "Tabs".to_string()
                         } else {
-                            format!("{}: {}", self.l("Spaces", "Dấu cách"), d.indent.len())
+                            format!("{}: {}", "Spaces", d.indent.len())
                         };
                         if let Some((text, ok)) = self.lsp_label(family) {
                             let mark = if ok { "✓" } else { "○" };
-                            item(ui, format!("{mark} {text}"), self.l("Language server", "Language server"));
+                            item(ui, format!("{mark} {text}"), "Language server");
                         }
                         let format_tip = match self.settings.format.on_save {
-                            true => self.l("Format on save: on. Click to turn off", "Format khi lưu: bật. Bấm để tắt"),
-                            false => self.l("Format on save: off. Click to turn on", "Format khi lưu: tắt. Bấm để bật"),
+                            true => "Format on save: on. Click to turn off",
+                            false => "Format on save: off. Click to turn on",
                         };
                         let format_mark = if self.settings.format.on_save { "{ } ✓" } else { "{ }" };
                         if hutaca_core::format::Kind::of(d.lang).is_some()
@@ -1129,9 +1038,9 @@ impl HutacaApp {
                         }
                         item(ui, lang.to_string(), "");
                         item(ui, "UTF-8".into(), "");
-                        item(ui, indent, self.l("Indentation (from the file)", "Thụt lề (đoán từ file)"));
-                        let position = format!("{} {line}, {} {col}", self.l("Ln", "Dòng"), self.l("Col", "Cột"));
-                        if item(ui, position, self.l("Go to line   Ctrl+G", "Đi tới dòng   Ctrl+G")).clicked() {
+                        item(ui, indent, "Indentation (from the file)");
+                        let position = format!("{} {line}, {} {col}", "Ln", "Col");
+                        if item(ui, position, "Go to line   Ctrl+G").clicked() {
                             a.push(Action::GoToLine);
                         }
                     });
@@ -1183,11 +1092,8 @@ impl HutacaApp {
     /// OUTPUT · TERMINAL · PROBLEMS on the left, the tab's tools on the right.
     fn bottom_header(&mut self, ui: &mut Ui, problems: usize, a: &mut Vec<Action>) {
         ui.spacing_mut().item_spacing.x = 18.0;
-        let tabs = [
-            (BottomTab::Output, self.l("Output", "Output")),
-            (BottomTab::Terminal, self.l("Terminal", "Terminal")),
-            (BottomTab::Problems, self.l("Problems", "Problems")),
-        ];
+        let tabs =
+            [(BottomTab::Output, "Output"), (BottomTab::Terminal, "Terminal"), (BottomTab::Problems, "Problems")];
         for (tab, label) in tabs {
             let selected = self.bottom_tab == tab;
             let color = if selected { theme::TEXT } else { theme::TEXT_FAINT };
@@ -1217,23 +1123,14 @@ impl HutacaApp {
             match self.bottom_tab {
                 BottomTab::Terminal => {
                     if !self.terminals.is_empty()
-                        && icons::button(
-                            ui,
-                            Icon::Trash,
-                            theme::TEXT_WEAK,
-                            24.0,
-                            self.l("Kill terminal", "Đóng terminal"),
-                        )
-                        .clicked()
+                        && icons::button(ui, Icon::Trash, theme::TEXT_WEAK, 24.0, "Kill terminal").clicked()
                     {
                         a.push(Action::CloseTerminal(self.active_terminal));
                     }
-                    if icons::button(ui, Icon::Clear, theme::TEXT_WEAK, 24.0, self.l("Clear", "Xoá")).clicked() {
+                    if icons::button(ui, Icon::Clear, theme::TEXT_WEAK, 24.0, "Clear").clicked() {
                         a.push(Action::ClearOutput);
                     }
-                    if icons::button(ui, Icon::Plus, theme::TEXT_WEAK, 24.0, self.l("New terminal", "Terminal mới"))
-                        .clicked()
-                    {
+                    if icons::button(ui, Icon::Plus, theme::TEXT_WEAK, 24.0, "New terminal").clicked() {
                         a.push(Action::NewTerminal);
                     }
                     ui.add_space(6.0);
@@ -1245,7 +1142,7 @@ impl HutacaApp {
                     }
                 }
                 BottomTab::Output => {
-                    if icons::button(ui, Icon::Clear, theme::TEXT_WEAK, 24.0, self.l("Clear", "Xoá")).clicked() {
+                    if icons::button(ui, Icon::Clear, theme::TEXT_WEAK, 24.0, "Clear").clicked() {
                         a.push(Action::ClearOutput);
                     }
                 }
@@ -1298,11 +1195,7 @@ impl HutacaApp {
         if self.output.is_empty() {
             ui.add_space(4.0);
             ui.label(
-                RichText::new(self.l(
-                    "Press ▶ Run or Debug (F5) to run the selected configuration.",
-                    "Bấm ▶ Run hoặc Debug (F5) để chạy cấu hình đang chọn.",
-                ))
-                .color(theme::TEXT_FAINT),
+                RichText::new("Press ▶ Run or Debug (F5) to run the selected configuration.").color(theme::TEXT_FAINT),
             );
             return;
         }
@@ -1335,9 +1228,9 @@ impl HutacaApp {
             self.terminal_focused = false;
             ui.add_space(10.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new(self.l("No terminal open.", "Chưa mở terminal nào.")).color(theme::TEXT_WEAK));
+                ui.label(RichText::new("No terminal open.").color(theme::TEXT_WEAK));
                 ui.add_space(6.0);
-                if ui.button(self.l("New terminal", "Terminal mới")).clicked() {
+                if ui.button("New terminal").clicked() {
                     a.push(Action::NewTerminal);
                 }
             });
@@ -1354,7 +1247,7 @@ impl HutacaApp {
         let problems = self.all_problems();
         if problems.is_empty() {
             ui.add_space(4.0);
-            ui.label(RichText::new(self.l("No problems.", "Không có lỗi.")).color(theme::TEXT_FAINT));
+            ui.label(RichText::new("No problems.").color(theme::TEXT_FAINT));
             return;
         }
         ScrollArea::vertical().id_salt("problems").auto_shrink([false, false]).show(ui, |ui| {
@@ -1426,10 +1319,7 @@ impl HutacaApp {
                 let problem_refs: Vec<&hutaca_core::Problem> = problems.iter().collect();
                 let bps = self.breakpoints.get(&path).cloned();
                 let debug_line = self.debug_location().filter(|(p, _)| *p == path).map(|(_, l)| l);
-                let labels = (
-                    self.l("Show callers   Ctrl+F12", "Hàm nào gọi hàm này   Ctrl+F12").to_string(),
-                    self.l("Go to definition   F12", "Đi tới định nghĩa   F12").to_string(),
-                );
+                let labels = ("Show callers   Ctrl+F12".to_string(), "Go to definition   F12".to_string());
                 let (matches, current_match) =
                     if self.find.open { (&self.find.matches[..], self.find.current) } else { (&[][..], None) };
                 let state = EditorState {
@@ -1459,28 +1349,27 @@ impl HutacaApp {
     }
 
     fn find_bar(&mut self, ui: &mut Ui, a: &mut Vec<Action>) {
-        let hint = self.l("Find in file", "Tìm trong file").to_string();
+        let hint = "Find in file".to_string();
         let count = match (self.find.current, self.find.matches.len()) {
             (_, 0) if self.find.query.is_empty() => String::new(),
-            (_, 0) => self.l("No results", "Không thấy").to_string(),
+            (_, 0) => "No results".to_string(),
             (Some(c), n) if n >= crate::app::FIND_LIMIT => format!("{}/{n}+", c + 1),
             (Some(c), n) => format!("{}/{n}", c + 1),
             (None, n) => n.to_string(),
         };
         let tips = (
-            self.l("Match case", "Phân biệt hoa thường").to_string(),
-            self.l("Previous   Shift+Enter", "Kết quả trước   Shift+Enter").to_string(),
-            self.l("Next   Enter", "Kết quả sau   Enter").to_string(),
-            self.l("Close   Esc", "Đóng   Esc").to_string(),
+            "Match case".to_string(),
+            "Previous   Shift+Enter".to_string(),
+            "Next   Enter".to_string(),
+            "Close   Esc".to_string(),
         );
         let replace_tip = if cfg!(target_os = "macos") { "⌘⌥F" } else { "Ctrl+H" };
         let replace_texts = (
-            format!("{}   {replace_tip}", self.l("Toggle replace", "Bật/tắt thay thế")),
-            self.l("Replace", "Thay bằng").to_string(),
-            self.l("Replace", "Thay").to_string(),
-            self.l("Replace all", "Thay tất cả").to_string(),
-            self.l("Replace this match, then go to the next   Enter", "Thay chỗ này rồi sang chỗ sau   Enter")
-                .to_string(),
+            format!("{}   {replace_tip}", "Toggle replace"),
+            "Replace".to_string(),
+            "Replace".to_string(),
+            "Replace all".to_string(),
+            "Replace this match, then go to the next   Enter".to_string(),
         );
         Frame::new().inner_margin(Margin { left: 6, right: 12, top: 0, bottom: 6 }).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -1564,22 +1453,15 @@ impl HutacaApp {
     fn conflict_banner(&self, ui: &mut Ui, i: usize, conflict: Conflict, a: &mut Vec<Action>) {
         let (text, buttons): (&str, &[(&str, Action)]) = match conflict {
             Conflict::Changed => (
-                self.l(
-                    "This file changed on disk, and it has unsaved changes here.",
-                    "File đã đổi trên đĩa, trong khi ở đây có thay đổi chưa lưu.",
-                ),
+                "This file changed on disk, and it has unsaved changes here.",
                 &[
-                    (self.l("Reload (drop mine)", "Nạp lại (bỏ của tôi)"), Action::ReloadFromDisk(i)),
-                    (self.l("Overwrite (keep mine)", "Ghi đè (giữ của tôi)"), Action::OverwriteDisk(i)),
+                    ("Reload (drop mine)", Action::ReloadFromDisk(i)),
+                    ("Overwrite (keep mine)", Action::OverwriteDisk(i)),
                 ],
             ),
-            Conflict::Deleted => (
-                self.l(
-                    "This file was deleted on disk. Save to write it again.",
-                    "File đã bị xoá trên đĩa. Lưu để ghi lại.",
-                ),
-                &[(self.l("Close", "Đóng"), Action::ForceCloseTab(i))],
-            ),
+            Conflict::Deleted => {
+                ("This file was deleted on disk. Save to write it again.", &[("Close", Action::ForceCloseTab(i))])
+            }
         };
         Frame::new()
             .fill(theme::YELLOW.gamma_multiply(0.14))
@@ -1675,10 +1557,10 @@ impl HutacaApp {
     fn tab_menu(&self, ui: &mut Ui, i: usize, path: &Path, a: &mut Vec<Action>) {
         let close_key = if cfg!(target_os = "macos") { "⌘W" } else { "Ctrl+W" };
         let items = [
-            (format!("{}   {close_key}", self.l("Close", "Đóng")), Action::CloseTab(i)),
-            (self.l("Close others", "Đóng các tab khác").to_string(), Action::CloseOthers(i)),
-            (self.l("Close to the right", "Đóng các tab bên phải").to_string(), Action::CloseToRight(i)),
-            (self.l("Close saved", "Đóng các tab đã lưu").to_string(), Action::CloseSaved),
+            (format!("{}   {close_key}", "Close"), Action::CloseTab(i)),
+            ("Close others".to_string(), Action::CloseOthers(i)),
+            ("Close to the right".to_string(), Action::CloseToRight(i)),
+            ("Close saved".to_string(), Action::CloseSaved),
         ];
         for (label, action) in items {
             if ui.button(label).clicked() {
@@ -1687,8 +1569,8 @@ impl HutacaApp {
             }
         }
         ui.separator();
-        copy_path_items(ui, self.lang, self.root.as_deref(), path);
-        if ui.button(self.l("Reveal in Explorer", "Hiện trong Explorer")).clicked() {
+        copy_path_items(ui, self.root.as_deref(), path);
+        if ui.button("Reveal in Explorer").clicked() {
             a.push(Action::Reveal(path.to_path_buf()));
             ui.close();
         }
@@ -1698,15 +1580,12 @@ impl HutacaApp {
         ui.vertical_centered(|ui| {
             ui.add_space(ui.available_height() * 0.22);
             ui.label(theme::strong("Hutaca IDE", 26.0).color(theme::TEXT));
-            ui.label(
-                RichText::new(self.l("Light, fast: open, run, debug.", "Nhẹ, nhanh: mở, chạy, debug."))
-                    .color(theme::TEXT_WEAK),
-            );
+            ui.label(RichText::new("Light, fast: open, run, debug.").color(theme::TEXT_WEAK));
             ui.add_space(20.0);
             if self.root.is_none()
                 && ui
                     .add(
-                        egui::Button::new(RichText::new(self.l("Open folder…", "Mở thư mục…")).color(Color32::WHITE))
+                        egui::Button::new(RichText::new("Open folder…").color(Color32::WHITE))
                             .fill(theme::ACCENT)
                             .min_size(vec2(140.0, 32.0)),
                     )
@@ -1716,14 +1595,14 @@ impl HutacaApp {
             }
             ui.add_space(16.0);
             let keys = [
-                ("Ctrl+P", self.l("Open file", "Mở file")),
-                ("F5", self.l("Debug / continue", "Debug / tiếp tục")),
-                ("Ctrl+F5", self.l("Run", "Chạy")),
-                ("Ctrl+F12", self.l("Who calls this function?", "Hàm nào gọi hàm này?")),
-                ("F12", self.l("Go to definition", "Đi tới định nghĩa")),
-                ("F9", self.l("Toggle breakpoint", "Bật/tắt breakpoint")),
-                ("Ctrl+F", self.l("Find in file", "Tìm trong file")),
-                ("Ctrl+Shift+F", self.l("Search in all files", "Tìm trong mọi file")),
+                ("Ctrl+P", "Open file"),
+                ("F5", "Debug / continue"),
+                ("Ctrl+F5", "Run"),
+                ("Ctrl+F12", "Who calls this function?"),
+                ("F12", "Go to definition"),
+                ("F9", "Toggle breakpoint"),
+                ("Ctrl+F", "Find in file"),
+                ("Ctrl+Shift+F", "Search in all files"),
             ];
             // A grid isn't centred by vertical_centered; give it a centred column of its own.
             let w = 360.0_f32.min(ui.available_width());
@@ -1762,12 +1641,8 @@ impl HutacaApp {
             return;
         }
         let dirty: Vec<String> = self.docs.iter().filter(|d| d.is_dirty()).map(|d| d.file_name()).collect();
-        let (title, save, discard, cancel) = match self.lang {
-            Lang::Vi => (format!("{} file chưa lưu. Lưu trước khi thoát?", dirty.len()), "Lưu hết", "Không lưu", "Huỷ"),
-            Lang::En => {
-                (format!("{} unsaved files. Save before quitting?", dirty.len()), "Save all", "Don't save", "Cancel")
-            }
-        };
+        let (title, save, discard, cancel) =
+            (format!("{} unsaved files. Save before quitting?", dirty.len()), "Save all", "Don't save", "Cancel");
         let mut choice = None;
         let modal = egui::Modal::new(Id::unique("confirm-quit")).show(ctx, |ui| {
             ui.label(theme::strong(title, 15.0));
@@ -1819,22 +1694,8 @@ impl HutacaApp {
     fn list_popup(&mut self, ctx: &egui::Context) {
         let Some(list) = &mut self.list else { return };
         let title = match list.kind {
-            ListKind::Callers => format!(
-                "{} {}",
-                match self.lang {
-                    Lang::Vi => "Hàm gọi",
-                    Lang::En => "Callers of",
-                },
-                list.symbol
-            ),
-            ListKind::Definitions => format!(
-                "{} {}",
-                match self.lang {
-                    Lang::Vi => "Định nghĩa",
-                    Lang::En => "Definition of",
-                },
-                list.symbol
-            ),
+            ListKind::Callers => format!("{} {}", "Callers of", list.symbol),
+            ListKind::Definitions => format!("{} {}", "Definition of", list.symbol),
         };
         let mut open = true;
         let mut pick = None;
@@ -1864,13 +1725,7 @@ impl HutacaApp {
                 if list.loading {
                     ui.horizontal(|ui| {
                         ui.add(egui::Spinner::new());
-                        ui.label(
-                            RichText::new(match self.lang {
-                                Lang::Vi => "Đang tìm…",
-                                Lang::En => "Searching…",
-                            })
-                            .color(theme::TEXT_WEAK),
-                        );
+                        ui.label(RichText::new("Searching…").color(theme::TEXT_WEAK));
                     });
                     return;
                 }
@@ -1879,10 +1734,7 @@ impl HutacaApp {
                 }
                 let via = match list.via {
                     "LSP" => "language server",
-                    _ => match self.lang {
-                        Lang::Vi => "tìm theo text (không có language server)",
-                        Lang::En => "text search (no language server)",
-                    },
+                    _ => "text search (no language server)",
                 };
                 ui.label(
                     RichText::new(format!("{} · {via}", list.items.len()))
@@ -1891,11 +1743,9 @@ impl HutacaApp {
                 );
                 if list.items.is_empty() {
                     ui.label(mono(
-                        match (self.lang, list.kind) {
-                            (Lang::Vi, ListKind::Callers) => "Không thấy chỗ nào gọi.",
-                            (Lang::En, ListKind::Callers) => "No callers found.",
-                            (Lang::Vi, _) => "Không thấy định nghĩa.",
-                            (Lang::En, _) => "No definition found.",
+                        match list.kind {
+                            ListKind::Callers => "No callers found.",
+                            _ => "No definition found.",
                         },
                         theme::TEXT_WEAK,
                     ));
@@ -2000,10 +1850,7 @@ impl HutacaApp {
                 pick = matches.get(q.selected).cloned();
             }
         });
-        let hint = match self.lang {
-            Lang::Vi => "Gõ tên file…",
-            Lang::En => "Type a file name…",
-        };
+        let hint = "Type a file name…";
         let modal = egui::Modal::new(Id::unique("quick-open")).show(ctx, |ui| {
             ui.set_width(620.0);
             let r = ui.add(
@@ -2078,10 +1925,7 @@ impl HutacaApp {
                 pick = Some(p.selected);
             }
         });
-        let (hint, none) = match self.lang {
-            Lang::Vi => ("Gõ tên lệnh…", "Không có lệnh nào khớp"),
-            Lang::En => ("Type a command…", "No matching commands"),
-        };
+        let (hint, none) = ("Type a command…", "No matching commands");
         let modal = egui::Modal::new(Id::unique("command-palette")).show(ctx, |ui| {
             ui.set_width(620.0);
             let r = ui.add(
@@ -2136,10 +1980,7 @@ impl HutacaApp {
             return;
         };
         let mut choice = None;
-        let (title, save, discard, cancel) = match self.lang {
-            Lang::Vi => (format!("Lưu thay đổi của {name}?"), "Lưu", "Không lưu", "Huỷ"),
-            Lang::En => (format!("Save changes to {name}?"), "Save", "Don't save", "Cancel"),
-        };
+        let (title, save, discard, cancel) = (format!("Save changes to {name}?"), "Save", "Don't save", "Cancel");
         let modal = egui::Modal::new(Id::unique("confirm-close")).show(ctx, |ui| {
             ui.label(theme::strong(title, 15.0));
             ui.add_space(14.0);
@@ -2178,16 +2019,13 @@ impl HutacaApp {
 
     /// The name of a new file or folder, or a new name.
     fn prompt_popup(&mut self, ctx: &egui::Context) {
-        let lang = self.lang;
         let workspace = self.workspace_name();
         let root = self.root.clone();
         let Some(p) = &mut self.prompt else { return };
         let (title, hint) = match p.kind {
-            PromptKind::NewFile => {
-                (tr(lang, "New file", "File mới"), tr(lang, "name.ts or folder/name.ts", "ten.ts hoặc thu-muc/ten.ts"))
-            }
-            PromptKind::NewFolder => (tr(lang, "New folder", "Thư mục mới"), tr(lang, "name or a/b", "tên hoặc a/b")),
-            PromptKind::Rename => (tr(lang, "Rename", "Đổi tên"), ""),
+            PromptKind::NewFile => ("New file", "name.ts or folder/name.ts"),
+            PromptKind::NewFolder => ("New folder", "name or a/b"),
+            PromptKind::Rename => ("Rename", ""),
         };
         let place = match root.as_deref().map(|r| hutaca_core::workspace::display_path(r, &p.target)) {
             Some(rel) if !rel.is_empty() => rel,
@@ -2195,11 +2033,11 @@ impl HutacaApp {
         };
         let place = match p.kind {
             PromptKind::Rename => place,
-            _ => format!("{} {place}", tr(lang, "in", "trong")),
+            _ => format!("in {place}"),
         };
         let ok = match p.kind {
-            PromptKind::Rename => tr(lang, "Rename", "Đổi tên"),
-            _ => tr(lang, "Create", "Tạo"),
+            PromptKind::Rename => "Rename",
+            _ => "Create",
         };
         let (mut submit, mut cancel) = (false, false);
         let modal = egui::Modal::new(Id::unique("name-prompt")).show(ctx, |ui| {
@@ -2245,7 +2083,7 @@ impl HutacaApp {
                 if ui.add(primary_button(ok)).clicked() {
                     submit = true;
                 }
-                if ui.button(tr(lang, "Cancel", "Huỷ")).clicked() {
+                if ui.button("Cancel").clicked() {
                     cancel = true;
                 }
             });
@@ -2263,14 +2101,10 @@ impl HutacaApp {
     fn delete_popup(&mut self, ctx: &egui::Context) {
         let Some(path) = self.confirm_delete.clone() else { return };
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let title = if path.is_dir() {
-            self.l("Delete the folder {n} and everything in it?", "Xoá thư mục {n} và mọi thứ bên trong?")
-        } else {
-            self.l("Delete {n}?", "Xoá {n}?")
-        }
-        .replace("{n}", &name);
-        let note = self.l("It is deleted for good, not moved to the trash.", "Xoá hẳn, không chuyển vào thùng rác.");
-        let (delete, cancel) = (self.l("Delete", "Xoá"), self.l("Cancel", "Huỷ"));
+        let title = if path.is_dir() { "Delete the folder {n} and everything in it?" } else { "Delete {n}?" }
+            .replace("{n}", &name);
+        let note = "It is deleted for good, not moved to the trash.";
+        let (delete, cancel) = ("Delete", "Cancel");
         let mut choice = None;
         let modal = egui::Modal::new(Id::unique("confirm-delete")).show(ctx, |ui| {
             ui.label(theme::strong(title, 15.0));
@@ -2306,8 +2140,7 @@ impl HutacaApp {
             self.goto_line = None;
             return;
         };
-        let hint =
-            self.l("Line, or line:column (1–{n})", "Dòng, hoặc dòng:cột (1–{n})").replace("{n}", &total.to_string());
+        let hint = "Line, or line:column (1–{n})".replace("{n}", &total.to_string());
         let Some(text) = &mut self.goto_line else { return };
         let mut jump = None;
         let modal = egui::Modal::new(Id::unique("goto-line")).show(ctx, |ui| {
@@ -2365,22 +2198,17 @@ impl HutacaApp {
 
 /// What the Explorer's right-click menu needs to know.
 struct FileMenu<'a> {
-    lang: Lang,
     root: &'a Path,
 }
 
-fn tr(lang: Lang, en: &'static str, vi: &'static str) -> &'static str {
-    if lang == Lang::Vi { vi } else { en }
-}
-
 /// Copy path / Copy relative path.
-fn copy_path_items(ui: &mut Ui, lang: Lang, root: Option<&Path>, path: &Path) {
-    if ui.button(tr(lang, "Copy path", "Copy đường dẫn")).clicked() {
+fn copy_path_items(ui: &mut Ui, root: Option<&Path>, path: &Path) {
+    if ui.button("Copy path").clicked() {
         ui.ctx().copy_text(path.display().to_string());
         ui.close();
     }
     if let Some(root) = root
-        && ui.button(tr(lang, "Copy relative path", "Copy đường dẫn tương đối")).clicked()
+        && ui.button("Copy relative path").clicked()
     {
         ui.ctx().copy_text(hutaca_core::workspace::display_path(root, path));
         ui.close();
@@ -2389,7 +2217,6 @@ fn copy_path_items(ui: &mut Ui, lang: Lang, root: Option<&Path>, path: &Path) {
 
 /// The right-click menu of a file or folder in the Explorer (`is_root`: the blank space under the tree).
 fn file_menu(ui: &mut Ui, menu: &FileMenu<'_>, path: &Path, is_dir: bool, a: &mut Vec<Action>) {
-    let lang = menu.lang;
     let dir = if is_dir { path } else { path.parent().unwrap_or(menu.root) };
     let is_root = path == menu.root;
     let mut item = |ui: &mut Ui, label: &str, action: Action| {
@@ -2398,15 +2225,15 @@ fn file_menu(ui: &mut Ui, menu: &FileMenu<'_>, path: &Path, is_dir: bool, a: &mu
             ui.close();
         }
     };
-    item(ui, tr(lang, "New file…", "File mới…"), Action::NewFile(dir.to_path_buf()));
-    item(ui, tr(lang, "New folder…", "Thư mục mới…"), Action::NewFolder(dir.to_path_buf()));
+    item(ui, "New file…", Action::NewFile(dir.to_path_buf()));
+    item(ui, "New folder…", Action::NewFolder(dir.to_path_buf()));
     if !is_root {
         ui.separator();
-        item(ui, tr(lang, "Rename…", "Đổi tên…"), Action::Rename(path.to_path_buf()));
-        item(ui, tr(lang, "Delete…", "Xoá…"), Action::Delete(path.to_path_buf()));
+        item(ui, "Rename…", Action::Rename(path.to_path_buf()));
+        item(ui, "Delete…", Action::Delete(path.to_path_buf()));
     }
     ui.separator();
-    copy_path_items(ui, lang, Some(menu.root), path);
+    copy_path_items(ui, Some(menu.root), path);
 }
 
 #[allow(clippy::too_many_arguments)]
