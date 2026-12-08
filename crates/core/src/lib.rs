@@ -11,6 +11,7 @@ pub mod format;
 pub mod git;
 pub mod highlight;
 pub mod lang;
+pub mod ports;
 pub mod problems;
 pub mod search;
 pub mod text;

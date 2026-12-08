@@ -16,7 +16,7 @@ use hutaca_core::git::GitStatus;
 use hutaca_core::lang::Family;
 use hutaca_core::search::SearchHit;
 use hutaca_core::workspace::{self, FileOpError, TreeNode};
-use hutaca_core::{ConfigKind, Language, Problem, RunConfig, problems};
+use hutaca_core::{ConfigKind, Language, Problem, RunConfig, ports, problems};
 use hutaca_dap::{DapEvent, DebugSession, LaunchPlan, SessionEvent, StackFrame, Variable};
 use hutaca_lsp::{LspClient, LspEvent};
 use hutaca_runner::{ProcessId, RunEvent, RunSpec, RunningProcess, Stream};
@@ -28,6 +28,9 @@ pub const MAX_OUTPUT_LINES: usize = 20_000;
 const LSP_SYNC_DELAY: Duration = Duration::from_millis(300);
 /// How often open files are compared with the disk while the window has focus.
 pub const DISK_CHECK_EVERY: Duration = Duration::from_millis(1500);
+/// How often the ports of running apps are tried: soon while one hasn't answered yet, then now and then.
+const PORT_CHECK_WAITING: Duration = Duration::from_millis(500);
+const PORT_CHECK_OPEN: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Activity {
@@ -41,6 +44,26 @@ pub enum Activity {
 pub enum RunView {
     Run,
     Debug,
+    Ports,
+}
+
+/// An address a running app said it listens on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenPort {
+    pub config: String,
+    pub pid: ProcessId,
+    pub url: String,
+    pub port: u16,
+    /// It answered the last connection tried.
+    pub open: bool,
+}
+
+/// Ports a configuration wants that something already listens on: asked before running it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PortConflict {
+    pub index: usize,
+    /// Each port, and the configuration holding it when it is one of Hutaca's.
+    pub ports: Vec<(u16, Option<String>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,6 +223,13 @@ pub enum Job {
         hits: Vec<SearchHit>,
     },
     Git(Option<GitStatus>),
+    /// Whether each port answered.
+    PortsChecked(Vec<(u16, bool)>),
+    /// Before running configuration `index`: which of the ports it wants are taken.
+    PortsBusy {
+        index: usize,
+        busy: Vec<u16>,
+    },
     DebugStarted {
         name: String,
         result: Result<DebugSession, String>,
@@ -309,6 +339,14 @@ pub enum Action {
     ShowRunView(RunView),
     /// Stop configuration `i`, then run it again.
     Restart(usize),
+    /// Run configuration `i` though a port it wants is taken.
+    RunAnyway(usize),
+    /// Don't run the configuration whose ports are taken.
+    CancelRun,
+    /// Open a page in the default browser.
+    OpenUrl(String),
+    /// Turn `run.open_browser` on or off.
+    ToggleOpenBrowser,
     NextTab,
     PreviousTab,
     /// A line command on the active editor (from the palette).
@@ -372,6 +410,11 @@ pub struct HutacaApp {
     /// The run panel on the right: which view, and whether it is shown.
     pub run_view: RunView,
     pub run_open: bool,
+    /// Addresses the running apps listen on, in the order they said so.
+    pub ports: Vec<OpenPort>,
+    pub port_conflict: Option<PortConflict>,
+    /// Pages opened in the browser (by Run with `open_browser`, or from the Ports view), latest last.
+    pub opened_urls: Vec<String>,
     /// Give the keyboard to the workspace search field / terminal input on the next frame.
     pub focus_search: bool,
     pub focus_terminal: bool,
@@ -381,6 +424,10 @@ pub struct HutacaApp {
     pending_debug: Option<(ProcessId, RunConfig, hutaca_dap::AdapterSpec)>,
     /// A configuration stopped to be run again once its processes have exited.
     restart: Option<String>,
+    /// Configurations whose page opens in the browser once their port answers.
+    open_when_ready: BTreeSet<String>,
+    ports_checking: bool,
+    last_port_check: Instant,
     pub breakpoints: BTreeMap<PathBuf, BTreeSet<usize>>,
     pub list: Option<ListPopup>,
     pub quick_open: Option<QuickOpen>,
@@ -480,6 +527,9 @@ impl HutacaApp {
             sidebar_open: true,
             run_view: RunView::Run,
             run_open: true,
+            ports: Vec::new(),
+            port_conflict: None,
+            opened_urls: Vec::new(),
             focus_search: false,
             focus_terminal: false,
             lsp_problems: HashMap::new(),
@@ -487,6 +537,9 @@ impl HutacaApp {
             debug: None,
             pending_debug: None,
             restart: None,
+            open_when_ready: BTreeSet::new(),
+            ports_checking: false,
+            last_port_check: Instant::now(),
             breakpoints: BTreeMap::new(),
             list: None,
             quick_open: None,
@@ -1426,6 +1479,77 @@ impl HutacaApp {
         }
     }
 
+    /// Configuration `index`, or a compound's members.
+    fn config_and_members(&self, index: usize) -> Vec<RunConfig> {
+        let Some(config) = self.configs.get(index) else { return Vec::new() };
+        if config.kind != ConfigKind::Compound {
+            return vec![config.clone()];
+        }
+        config
+            .members
+            .iter()
+            .filter_map(|m| self.configs.iter().find(|c| &c.name == m && c.kind != ConfigKind::Compound))
+            .cloned()
+            .collect()
+    }
+
+    /// Run, after making sure the ports the configuration wants are free; asks first when one is taken.
+    pub fn check_ports_then_run(&mut self, index: usize) {
+        let Some(root) = self.root.clone() else { return };
+        let starting: Vec<RunConfig> =
+            self.config_and_members(index).into_iter().filter(|c| !self.is_config_running(&c.name)).collect();
+        if self.settings.run.open_browser {
+            let web = |c: &RunConfig| matches!(c.kind, ConfigKind::Angular | ConfigKind::React | ConfigKind::Vue);
+            self.open_when_ready.extend(starting.iter().filter(|c| web(c)).map(|c| c.name.clone()));
+        }
+        let mut wanted: Vec<u16> = starting.iter().flat_map(|c| ports::expected_ports(&root, c)).collect();
+        wanted.dedup();
+        if wanted.is_empty() {
+            self.run_config(index);
+            return;
+        }
+        self.spawn_job(move || Job::PortsBusy {
+            index,
+            busy: wanted.into_iter().filter(|p| ports::is_listening(*p)).collect(),
+        });
+    }
+
+    /// Tries the ports the running apps announced, off the UI thread.
+    fn check_ports(&mut self) {
+        if self.ports.is_empty() || self.ports_checking {
+            return;
+        }
+        let every = if self.ports.iter().all(|o| o.open) { PORT_CHECK_OPEN } else { PORT_CHECK_WAITING };
+        if self.last_port_check.elapsed() < every {
+            return;
+        }
+        self.ports_checking = true;
+        let ports: Vec<u16> = self.ports.iter().map(|o| o.port).collect();
+        self.spawn_job(move || Job::PortsChecked(ports.into_iter().map(|p| (p, ports::is_listening(p))).collect()));
+    }
+
+    /// Opens a page in the default browser.
+    pub fn open_url(&mut self, url: &str) {
+        self.opened_urls.push(url.to_string());
+        #[cfg(not(test))]
+        if let Err(e) = open_in_browser(url) {
+            self.toast(format!("Can't open {url}: {e}"));
+        }
+    }
+
+    pub fn toggle_open_browser(&mut self) {
+        let Some(root) = self.root.clone() else { return };
+        if let Some(e) = self.settings_error.clone() {
+            self.toast(e);
+            return;
+        }
+        self.settings.run.open_browser = !self.settings.run.open_browser;
+        if let Err(e) = format::save_settings(&root, &self.settings) {
+            self.settings.run.open_browser = !self.settings.run.open_browser;
+            self.toast(format!("{}: {e}", format::SETTINGS_FILE));
+        }
+    }
+
     pub fn run_config(&mut self, index: usize) {
         let Some(config) = self.configs.get(index).cloned() else { return };
         let Some(root) = self.root.clone() else { return };
@@ -1914,6 +2038,14 @@ impl HutacaApp {
                     let Some(p) = self.procs.get(&id) else { continue };
                     let cwd = p.cwd.clone();
                     let err = stream == Stream::Stderr;
+                    if p.kind == ProcKind::Run
+                        && let Some(a) = ports::address_in_line(&text)
+                        && !self.ports.iter().any(|o| o.port == a.port)
+                    {
+                        let config = p.config.clone();
+                        self.ports.push(OpenPort { config, pid: id, url: a.url, port: a.port, open: false });
+                    }
+                    let Some(p) = self.procs.get(&id) else { continue };
                     if let Some(problem) = problems::parse_line(&text, &cwd) {
                         let list = self.build_problems.entry(p.config.clone()).or_default();
                         list.push(problem);
@@ -1923,6 +2055,7 @@ impl HutacaApp {
                     self.push_output(OutLine { source, text, err });
                 }
                 RunEvent::Exited { id, code } => {
+                    self.ports.retain(|o| o.pid != id);
                     let Some(p) = self.procs.remove(&id) else { continue };
                     let code_text = code.map_or("—".to_string(), |c| c.to_string());
                     {
@@ -1942,6 +2075,7 @@ impl HutacaApp {
                 }
             }
         }
+        self.check_ports();
         if let Some(name) = &self.restart
             && let Some(i) = self.configs.iter().position(|c| &c.name == name)
             && !self.is_config_or_members_running(i)
@@ -2043,6 +2177,33 @@ impl HutacaApp {
                 self.search.searched = Some(query);
             }
             Job::Git(status) => self.git = status,
+            Job::PortsChecked(results) => {
+                self.ports_checking = false;
+                self.last_port_check = Instant::now();
+                let mut ready = Vec::new();
+                for (port, open) in results {
+                    if let Some(o) = self.ports.iter_mut().find(|o| o.port == port) {
+                        if open && !o.open && self.open_when_ready.remove(&o.config) {
+                            ready.push(o.url.clone());
+                        }
+                        o.open = open;
+                    }
+                }
+                for url in ready {
+                    self.open_url(&url);
+                }
+            }
+            Job::PortsBusy { index, busy } => {
+                if busy.is_empty() {
+                    self.run_config(index);
+                } else {
+                    let ports = busy
+                        .into_iter()
+                        .map(|p| (p, self.ports.iter().find(|o| o.port == p).map(|o| o.config.clone())))
+                        .collect();
+                    self.port_conflict = Some(PortConflict { index, ports });
+                }
+            }
             Job::DebugStarted { name, result } => match result {
                 Ok(session) => {
                     if let Some(d) = &mut self.debug
@@ -2171,8 +2332,21 @@ impl HutacaApp {
             Action::SelectConfig(i) => self.selected_config = i,
             Action::Run(i) => {
                 self.selected_config = i;
+                self.check_ports_then_run(i);
+            }
+            Action::RunAnyway(i) => {
+                self.port_conflict = None;
                 self.run_config(i);
             }
+            Action::CancelRun => {
+                if let Some(c) = self.port_conflict.take() {
+                    for name in self.config_and_members(c.index).into_iter().map(|c| c.name) {
+                        self.open_when_ready.remove(&name);
+                    }
+                }
+            }
+            Action::OpenUrl(url) => self.open_url(&url),
+            Action::ToggleOpenBrowser => self.toggle_open_browser(),
             Action::Debug(i) => {
                 self.selected_config = i;
                 self.run_view = RunView::Debug;
@@ -2473,6 +2647,23 @@ fn missing_program(command: &str, cwd: &Path, code: Option<i32>) -> Option<Strin
     missing.then_some(program)
 }
 
+/// Opens `url` with the system's handler for web pages.
+#[cfg(not(test))]
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    use std::process::{Command, Stdio};
+    let mut cmd = if cfg!(target_os = "macos") {
+        Command::new("open")
+    } else if cfg!(windows) {
+        // Not `cmd /C start`: `&` in a query string would end the command.
+        let mut c = Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else {
+        Command::new("xdg-open")
+    };
+    cmd.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(drop)
+}
+
 fn wait_for_url(url: &str, within: Duration) -> bool {
     let rest = url.split("://").nth(1).unwrap_or(url);
     let host_port = rest.split('/').next().unwrap_or(rest);
@@ -2480,10 +2671,15 @@ fn wait_for_url(url: &str, within: Duration) -> bool {
         Some((h, p)) => (h.to_string(), p.parse().unwrap_or(80)),
         None => (host_port.to_string(), if url.starts_with("https") { 443 } else { 80 }),
     };
-    let host = if host == "localhost" { "127.0.0.1".to_string() } else { host };
+    let local = matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]");
     let start = Instant::now();
     while start.elapsed() < within {
-        if let Ok(mut addrs) = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), port))
+        // `localhost` may be served on IPv6 only (Vite on recent Node).
+        if local && ports::is_listening(port) {
+            return true;
+        }
+        if !local
+            && let Ok(mut addrs) = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), port))
             && let Some(addr) = addrs.next()
             && std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(500)).is_ok()
         {
@@ -2735,6 +2931,64 @@ mod tests {
         let last = app.output.back().unwrap();
         assert_eq!(last.text, "stopped");
         assert!(!last.err);
+    }
+
+    /// Runs `print`, then sleeps: an app that says where it listens.
+    fn announcer(print: &str) -> String {
+        if cfg!(windows) {
+            format!("echo {print}& ping -n 30 127.0.0.1 >NUL")
+        } else {
+            format!("echo '{print}'; sleep 30")
+        }
+    }
+
+    #[test]
+    fn the_ports_view_lists_what_running_apps_listen_on() {
+        let mut app = app();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let url = format!("http://localhost:{port}");
+        let i = custom(&mut app, "api", &announcer(&format!("Now listening on: {url}")));
+        app.open_when_ready.insert("api".into());
+        app.apply(Action::Run(i));
+        wait(&mut app, |s| s.ports.first().is_some_and(|p| p.open));
+        assert_eq!(app.ports.len(), 1);
+        assert_eq!(
+            (app.ports[0].url.as_str(), app.ports[0].port, app.ports[0].config.as_str()),
+            (url.as_str(), port, "api")
+        );
+        assert_eq!(app.opened_urls, vec![url.clone()], "opened once it answered");
+        app.apply(Action::StopConfig(i));
+        wait(&mut app, |s| !s.is_config_running("api"));
+        assert!(app.ports.is_empty());
+        assert_eq!(app.opened_urls.len(), 1);
+    }
+
+    #[test]
+    fn a_taken_port_is_asked_about_before_running() {
+        let mut app = app();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let cmd = format!("echo serving --port {port}");
+        let i = custom(&mut app, "web", &cmd);
+        app.apply(Action::Run(i));
+        wait(&mut app, |s| s.port_conflict.is_some());
+        assert_eq!(app.port_conflict, Some(PortConflict { index: i, ports: vec![(port, None)] }));
+        assert!(!app.is_config_running("web"), "nothing started before the answer");
+        app.apply(Action::CancelRun);
+        assert!(app.port_conflict.is_none());
+        assert!(!app.is_config_running("web"));
+        app.apply(Action::Run(i));
+        wait(&mut app, |s| s.port_conflict.is_some());
+        app.apply(Action::RunAnyway(i));
+        assert!(app.port_conflict.is_none());
+        wait(&mut app, |s| s.output.iter().any(|l| l.text.contains("serving")));
+        // A free port runs straight away.
+        drop(listener);
+        wait(&mut app, |s| !s.is_config_running("web"));
+        app.apply(Action::Run(i));
+        wait(&mut app, |s| s.is_config_running("web") || s.port_conflict.is_some());
+        assert!(app.port_conflict.is_none());
     }
 
     #[test]

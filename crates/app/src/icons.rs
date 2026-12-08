@@ -15,6 +15,11 @@ pub enum Icon {
     RunPanel,
     /// A bug: the debug view.
     Bug,
+    /// A globe: the ports view.
+    Globe,
+    Copy,
+    /// A box with an arrow out: open in the browser.
+    External,
     Git,
     Continue,
     StepOver,
@@ -69,6 +74,47 @@ pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
             ] {
                 painter.line_segment([p(a.0, a.1), p(b.0, b.1)], stroke);
             }
+        }
+        Icon::Globe => {
+            let r = s * 0.36;
+            painter.circle_stroke(c, r, stroke);
+            painter.line_segment([pos2(c.x - r, c.y), pos2(c.x + r, c.y)], stroke);
+            // The meridian, as an ellipse of two arcs.
+            let n = 16;
+            let arc = |side: f32| -> Vec<Pos2> {
+                (0..=n)
+                    .map(|k| {
+                        let t = std::f32::consts::PI * (k as f32 / n as f32 - 0.5);
+                        pos2(c.x + side * r * 0.45 * t.cos(), c.y + r * t.sin())
+                    })
+                    .collect()
+            };
+            painter.add(Shape::line(arc(1.0), stroke));
+            painter.add(Shape::line(arc(-1.0), stroke));
+        }
+        Icon::Copy => {
+            let back = Rect::from_min_size(pos2(c.x - s * 0.3, c.y - s * 0.3), Vec2::splat(s * 0.42));
+            let front = back.translate(Vec2::splat(s * 0.18));
+            painter.rect_stroke(back, 2.0, stroke, egui::StrokeKind::Middle);
+            painter.rect_filled(front, 2.0, theme::BG_PANEL);
+            painter.rect_stroke(front, 2.0, stroke, egui::StrokeKind::Middle);
+        }
+        Icon::External => {
+            let h = s * 0.3;
+            painter.add(Shape::line(
+                vec![
+                    pos2(c.x - s * 0.02, c.y - h),
+                    pos2(c.x - h, c.y - h),
+                    pos2(c.x - h, c.y + h),
+                    pos2(c.x + h, c.y + h),
+                    pos2(c.x + h, c.y + s * 0.02),
+                ],
+                stroke,
+            ));
+            let tip = pos2(c.x + h + s * 0.04, c.y - h - s * 0.04);
+            painter.line_segment([pos2(c.x - s * 0.02, c.y + s * 0.02), tip], stroke);
+            painter.line_segment([tip, pos2(tip.x - s * 0.2, tip.y)], stroke);
+            painter.line_segment([tip, pos2(tip.x, tip.y + s * 0.2)], stroke);
         }
         Icon::Continue => {
             painter.rect_filled(Rect::from_center_size(pos2(c.x - s * 0.26, c.y), vec2(s * 0.1, s * 0.5)), 0.0, color);

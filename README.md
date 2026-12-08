@@ -8,10 +8,11 @@ IDE nhẹ viết bằng Rust, chỉ để **chạy và debug** web (Angular, Rea
 
 ## Tính năng
 
-- **Run & Debug** (khung bên phải, có thanh icon dọc riêng: Run, Debug): tự nhận cấu hình từ workspace (`*.csproj` web/exe → `dotnet watch run`, `angular.json` → `ng serve --port 4200`, vite → `npm run dev`, cộng một cấu hình *Full stack* chạy cả backend và frontend). Sửa trong `.hutaca/launch.toml`.
+- **Run & Debug** (khung bên phải, có thanh icon dọc riêng: Run, Debug, Ports): tự nhận cấu hình từ workspace (`*.csproj` web/exe → `dotnet watch run`, `angular.json` → `ng serve --port 4200`, vite → `npm run dev`, cộng một cấu hình *Full stack* chạy cả backend và frontend). Sửa trong `.hutaca/launch.toml`.
   - ▶ Run: chạy lệnh, log trong tab Output, lỗi build (MSBuild, `tsc`) vào tab Problems và gạch chân trong editor.
   - ▷ Debug (F5): .NET qua **netcoredbg** (DAP), Angular/React qua **js-debug** (DAP, mở Chrome). Breakpoint (click lề trái hoặc F9), F10/F11/Shift+F11, call stack, biến (mở rộng được), Continue/Pause/Stop.
   - ■ Stop: dừng cả cây tiến trình (`dotnet watch`, `ng serve` đều sinh tiến trình con).
+  - 🌐 Ports: địa chỉ app đang nghe (đọc từ log `dotnet run`, `ng serve`, Vite, vue-cli rồi thử kết nối TCP), chấm xanh khi đã sẵn sàng, nút mở trình duyệt / copy; số cổng hiện trên icon. Trước khi Run, cổng app cần (từ `--port`/`--urls`, `launchSettings.json`, script npm, `vite.config.*`) mà đã bị chiếm thì Hutaca hỏi trước.
 - **Ctrl+F12: hàm nào gọi hàm này** (cũng Alt+Shift+H, hoặc chuột phải → *Show callers*). Dùng language server (call hierarchy) khi có, không thì tìm theo văn bản song song trên mọi file cùng họ ngôn ngữ, bỏ qua comment và chuỗi. Danh sách mở ngay cạnh, ↑/↓/Enter để nhảy.
 - **F12: tới định nghĩa** (LSP hoặc tìm văn bản). Từ khoá như `var` được bỏ qua.
 - Editor gọn: tô màu C#, TS/JS, HTML, CSS, JSON, SQL…; lưu Ctrl+S; tìm trong file Ctrl+F; mở nhanh Ctrl+P; tìm toàn workspace Ctrl+Shift+F; Explorer; Git (nhánh, file đổi); Terminal thật (PTY, Ctrl+`): nhiều tab, màu 256/truecolor, chạy được vim/less/htop, chọn để copy, Ctrl+Shift+C/V, cuộn lịch sử. Thanh trạng thái: nhánh git, số lỗi/cảnh báo, cấu hình đang chạy, dòng/cột, ngôn ngữ, language server. Breakpoint đi theo dòng code khi sửa; hỏi trước khi đóng tab hoặc thoát mà chưa lưu.
@@ -112,6 +113,9 @@ Ghi đè trong `.hutaca/settings.toml` (mở bằng bảng lệnh → *Mở cài
 on_save = true      # format khi Ctrl+S / Ctrl+Alt+S
 web = "auto"        # "auto" | "prettier" | "lsp" | "off"
 csharp = "auto"     # "auto" | "csharpier" | "dotnet" | "lsp" | "off"
+
+[run]
+open_browser = false  # mở trình duyệt khi app web (Angular/React/Vue) đã nghe cổng
 ```
 
 Thiếu công cụ thì Hutaca nói cần cài gì (`npm install --save-dev prettier`, .NET SDK, `dotnet tool install -g csharpier`) và không đụng vào văn bản.

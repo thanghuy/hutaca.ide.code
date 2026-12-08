@@ -142,6 +142,16 @@ fn badge(ui: &mut Ui, text: &str, color: Color32) {
 }
 
 /// The short colored tag of a configuration's kind, as in the run panel.
+/// A small number on an icon, as the count on VS Code's Ports tab.
+fn count_badge(ui: &Ui, center: egui::Pos2, n: usize) {
+    let text = if n > 9 { "9+".to_string() } else { n.to_string() };
+    let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(9.5), Color32::WHITE);
+    let size = vec2((galley.size().x + 7.0).max(15.0), 15.0);
+    let r = Rect::from_center_size(center, size);
+    ui.painter().rect_filled(r, 7.5, theme::ACCENT);
+    ui.painter().galley(r.center() - galley.size() / 2.0, galley, Color32::WHITE);
+}
+
 fn kind_badge(c: &hutaca_core::RunConfig) -> (String, Color32) {
     let rgb = |r, g, b| Color32::from_rgb(r, g, b);
     match c.kind {
@@ -200,6 +210,10 @@ impl HutacaApp {
         if !self.docs.is_empty() {
             // Wake up now and then to notice files changed outside (see check_disk).
             ctx.request_repaint_after(crate::app::DISK_CHECK_EVERY);
+        }
+        if !self.ports.is_empty() {
+            // Keep trying the ports of running apps (see check_ports).
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
         self.poll();
         self.shortcuts(&ctx);
@@ -678,8 +692,11 @@ impl HutacaApp {
             .frame(Frame::new().fill(theme::BG_ACTIVITY).inner_margin(Margin::symmetric(7, 8)))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
-                let items =
-                    [(RunView::Run, Icon::RunPanel, "Run (Ctrl+Shift+D)"), (RunView::Debug, Icon::Bug, "Debug")];
+                let items = [
+                    (RunView::Run, Icon::RunPanel, "Run (Ctrl+Shift+D)"),
+                    (RunView::Debug, Icon::Bug, "Debug"),
+                    (RunView::Ports, Icon::Globe, "Ports"),
+                ];
                 let mut chosen = None;
                 for (view, icon, tip) in items {
                     let selected = self.run_view == view && self.run_open;
@@ -694,6 +711,9 @@ impl HutacaApp {
                     }
                     if view == RunView::Debug && self.debug.is_some() {
                         ui.painter().circle_filled(r.rect.right_bottom() - vec2(7.0, 7.0), 3.5, theme::ACCENT);
+                    }
+                    if view == RunView::Ports && !self.ports.is_empty() {
+                        count_badge(ui, r.rect.right_bottom() - vec2(8.0, 8.0), self.ports.len());
                     }
                     if r.clicked() {
                         chosen = Some(view);
@@ -727,6 +747,7 @@ impl HutacaApp {
                 let title = match self.run_view {
                     RunView::Run => "Run",
                     RunView::Debug => "Debug",
+                    RunView::Ports => "Ports",
                 };
                 ui.allocate_ui_with_layout(
                     vec2(ui.available_width(), 38.0),
@@ -764,6 +785,7 @@ impl HutacaApp {
                                         a.push(Action::StopAll);
                                     }
                                 }
+                                RunView::Ports => {}
                             }
                         });
                     },
@@ -771,6 +793,7 @@ impl HutacaApp {
                 ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.run_view {
                     RunView::Run => self.run_list(ui, &mut a),
                     RunView::Debug => self.debug_view(ui, &mut a),
+                    RunView::Ports => self.ports_view(ui, &mut a),
                 });
             });
         self.actions.extend(a);
@@ -999,7 +1022,16 @@ impl HutacaApp {
                     });
                     if let Some(url) = c.debug.as_ref().and_then(|d| d.url.as_ref()) {
                         field(ui, "Opens", &mut |ui| {
-                            ui.hyperlink_to(RichText::new(url).size(theme::FS_SMALL).color(theme::BLUE), url);
+                            let link = ui
+                                .add(
+                                    Label::new(RichText::new(url).size(theme::FS_SMALL).color(theme::BLUE))
+                                        .sense(Sense::click()),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text("Open in the browser");
+                            if link.clicked() {
+                                a.push(Action::OpenUrl(url.clone()));
+                            }
                         });
                     }
                     let adapters: Vec<DebugAdapterKind> = if c.kind == ConfigKind::Compound {
@@ -1055,6 +1087,87 @@ impl HutacaApp {
                         }
                     });
                 });
+        });
+    }
+
+    /// The addresses running apps listen on.
+    fn ports_view(&self, ui: &mut Ui, a: &mut Vec<Action>) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        Self::panel_section(ui, "Forwarded addresses");
+        if self.ports.is_empty() {
+            Self::padded(ui, |ui| {
+                ui.add(
+                    Label::new(
+                        RichText::new("No app is listening yet. Run one: the addresses it prints show up here.")
+                            .size(theme::FS_SMALL)
+                            .color(theme::TEXT_WEAK),
+                    )
+                    .wrap(),
+                );
+            });
+        }
+        for p in &self.ports {
+            let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+            if row.hovered() {
+                ui.painter().rect_filled(rect.shrink2(vec2(6.0, 1.0)), 6.0, theme::BG_HOVER);
+            }
+            let dot = if p.open { theme::GREEN } else { theme::TEXT_WEAK };
+            ui.painter().circle_filled(egui::pos2(rect.left() + 22.0, rect.top() + 15.0), 4.0, dot);
+            let text_left = rect.left() + 36.0;
+            let buttons = Rect::from_min_max(egui::pos2(rect.right() - 70.0, rect.top()), rect.right_bottom());
+            let mut ui_row = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(Rect::from_min_max(
+                        egui::pos2(text_left, rect.top() + 5.0),
+                        egui::pos2(buttons.left(), rect.bottom()),
+                    ))
+                    .layout(Layout::top_down(Align::Min)),
+            );
+            ui_row.spacing_mut().item_spacing.y = 2.0;
+            let link = ui_row
+                .add(
+                    Label::new(mono(&p.url, theme::BLUE).size(12.0))
+                        .sense(Sense::click())
+                        .wrap_mode(egui::TextWrapMode::Truncate),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Open in the browser");
+            if link.clicked() {
+                a.push(Action::OpenUrl(p.url.clone()));
+            }
+            let state = if p.open { "" } else { " · starting" };
+            ui_row.add(
+                Label::new(
+                    RichText::new(format!("{} · port {}{state}", p.config, p.port))
+                        .size(theme::FS_SMALL)
+                        .color(theme::TEXT_WEAK),
+                )
+                .wrap_mode(egui::TextWrapMode::Truncate),
+            );
+            let mut ui_buttons = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(buttons.shrink2(vec2(10.0, 0.0)))
+                    .layout(Layout::right_to_left(Align::Center)),
+            );
+            ui_buttons.spacing_mut().item_spacing.x = 2.0;
+            if icons::button(&mut ui_buttons, Icon::Copy, theme::TEXT_WEAK, 24.0, "Copy address").clicked() {
+                ui.ctx().copy_text(p.url.clone());
+            }
+            if icons::button(&mut ui_buttons, Icon::External, theme::TEXT_WEAK, 24.0, "Open in the browser").clicked() {
+                a.push(Action::OpenUrl(p.url.clone()));
+            }
+        }
+        ui.add_space(10.0);
+        Self::padded(ui, |ui| {
+            let mut on = self.settings.run.open_browser;
+            let tip = "Saved as run.open_browser in .hutaca/settings.toml";
+            let check = ui.checkbox(
+                &mut on,
+                RichText::new("Open the browser when a web app is ready").size(theme::FS_SMALL).color(theme::TEXT),
+            );
+            if check.on_hover_text(tip).clicked() {
+                a.push(Action::ToggleOpenBrowser);
+            }
         });
     }
 
@@ -2007,6 +2120,7 @@ impl HutacaApp {
         self.quick_open_popup(ctx);
         self.palette_popup(ctx);
         self.confirm_popup(ctx);
+        self.port_conflict_popup(ctx);
         self.quit_popup(ctx);
         self.prompt_popup(ctx);
         self.delete_popup(ctx);
@@ -2347,6 +2461,55 @@ impl HutacaApp {
         }
         if close {
             self.palette = None;
+        }
+    }
+
+    /// Asked before a run when a port it wants is taken.
+    fn port_conflict_popup(&mut self, ctx: &egui::Context) {
+        let Some(conflict) = &self.port_conflict else { return };
+        let index = conflict.index;
+        let name = self.configs.get(index).map(|c| c.name.clone()).unwrap_or_default();
+        let title = match conflict.ports.as_slice() {
+            [(p, _)] => format!("Port {p} is already in use"),
+            ports => {
+                let list: Vec<String> = ports.iter().map(|(p, _)| p.to_string()).collect();
+                format!("Ports {} are already in use", list.join(", "))
+            }
+        };
+        let owners: Vec<String> = conflict
+            .ports
+            .iter()
+            .map(|(p, owner)| match owner {
+                Some(c) => format!("Port {p} is held by {c}, which is running."),
+                None => format!("Port {p} is held by another program."),
+            })
+            .collect();
+        let mut choice = None;
+        let modal = egui::Modal::new(Id::unique("port-conflict")).show(ctx, |ui| {
+            ui.set_max_width(380.0);
+            ui.label(theme::strong(title, 15.0));
+            ui.add_space(6.0);
+            for line in &owners {
+                ui.label(RichText::new(line).color(theme::TEXT_WEAK));
+            }
+            ui.label(RichText::new(format!("{name} may fail to start.")).color(theme::TEXT_WEAK));
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                if ui.add(primary_button("Run anyway")).clicked() {
+                    choice = Some(true);
+                }
+                if ui.button("Cancel").clicked() {
+                    choice = Some(false);
+                }
+            });
+        });
+        if modal.should_close() && choice.is_none() {
+            choice = Some(false);
+        }
+        match choice {
+            Some(true) => self.actions.push(Action::RunAnyway(index)),
+            Some(false) => self.actions.push(Action::CancelRun),
+            None => {}
         }
     }
 
