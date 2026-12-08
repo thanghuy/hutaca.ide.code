@@ -161,23 +161,56 @@ pub(crate) enum RowStyle {
     Test,
 }
 
+/// The state shown before a row: a test's last outcome, or what its tests add up to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowStatus {
+    NotRun,
+    Running,
+    Passed,
+    Failed,
+    Skipped,
+}
+
+impl RowStatus {
+    /// A group: running if one of its tests is, failed if one failed, passed once all ran without failing.
+    fn of_group(children: &[RowStatus]) -> RowStatus {
+        let any = |s| children.contains(&s);
+        if any(RowStatus::Running) {
+            RowStatus::Running
+        } else if any(RowStatus::Failed) {
+            RowStatus::Failed
+        } else if children.is_empty() || any(RowStatus::NotRun) {
+            RowStatus::NotRun
+        } else if any(RowStatus::Passed) {
+            RowStatus::Passed
+        } else {
+            RowStatus::Skipped
+        }
+    }
+}
+
 /// A line of the Test Explorer's tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TestRow {
     pub depth: usize,
     pub label: String,
-    /// On the right: a group's test count, a project's runner.
+    /// On the right: a group's test count, a project's runner, a test's time.
     pub meta: String,
     pub style: RowStyle,
     pub target: RowTarget,
     pub folded: bool,
     pub skip: bool,
+    pub status: RowStatus,
+    /// What its Run button runs.
+    pub scope: crate::app::TestScope,
 }
 
 /// The rows of the Test Explorer: each project, then (for JavaScript) each file, then classes or
 /// `describe` blocks and their tests. With a filter, only what leads to a matching test, unfolded.
 pub(crate) fn test_rows(app: &HutacaApp) -> Vec<TestRow> {
+    use crate::app::TestScope;
     use hutaca_core::testing::{ItemKind, Runner, TestFilter, TestItem};
+    use hutaca_core::testrun::Outcome;
     let filter = TestFilter::parse(&app.tests.filter);
     let filtering = !filter.is_empty();
     let folded = |key: &str| !filtering && app.tests.collapsed.contains(key);
@@ -187,60 +220,78 @@ pub(crate) fn test_rows(app: &HutacaApp) -> Vec<TestRow> {
         filter: &'a TestFilter,
         folded: &'a dyn Fn(&str) -> bool,
         filtering: bool,
+        app: &'a HutacaApp,
     }
 
-    fn items(list: &[TestItem], path: &Path, depth: usize, ctx: &RowContext, out: &mut Vec<TestRow>) -> usize {
-        let RowContext { filter, folded, filtering } = ctx;
-        let mut count = 0;
+    /// Rows for `list`; the statuses of the tests shown.
+    fn items(list: &[TestItem], path: &Path, depth: usize, ctx: &RowContext, out: &mut Vec<TestRow>) -> Vec<RowStatus> {
+        let RowContext { filter, folded, filtering, app } = ctx;
+        let mut statuses = Vec::new();
         for it in list {
             match it.kind {
                 ItemKind::Test => {
-                    if !filter.allows(it, path, false) {
+                    let outcome = app.tests.outcome(path, &it.id);
+                    if !filter.allows(it, path, outcome == Some(Outcome::Failed)) {
                         continue;
                     }
-                    count += 1;
-                    let meta = if it.skip {
-                        "skipped"
-                    } else if it.dynamic {
-                        "each"
+                    let status = if app.tests.is_pending(path, &it.id) {
+                        RowStatus::Running
                     } else {
-                        ""
+                        match outcome {
+                            Some(Outcome::Passed) => RowStatus::Passed,
+                            Some(Outcome::Failed) => RowStatus::Failed,
+                            Some(Outcome::Skipped) => RowStatus::Skipped,
+                            None => RowStatus::NotRun,
+                        }
+                    };
+                    statuses.push(status);
+                    let ms = app.tests.results.get(&(path.to_path_buf(), it.id.clone())).and_then(|r| r.duration_ms);
+                    let meta = match ms {
+                        _ if status == RowStatus::Skipped => "skipped".into(),
+                        Some(ms) if status != RowStatus::Running => duration_text(ms),
+                        _ if it.skip => "skipped".into(),
+                        _ if it.dynamic => "each".into(),
+                        _ => String::new(),
                     };
                     out.push(TestRow {
                         depth,
                         label: it.name.clone(),
-                        meta: meta.into(),
+                        meta,
                         style: RowStyle::Test,
                         target: RowTarget::Test { path: path.to_path_buf(), id: it.id.clone(), line: it.line },
                         folded: false,
                         skip: it.skip,
+                        status,
+                        scope: TestScope::Node { path: path.to_path_buf(), id: it.id.clone() },
                     });
                 }
                 ItemKind::Group => {
                     let key = format!("g:{}:{}:{}", path.display(), it.line, it.id);
                     let mut children = Vec::new();
-                    let n = items(&it.children, path, depth + 1, ctx, &mut children);
-                    if n == 0 && *filtering {
+                    let inner = items(&it.children, path, depth + 1, ctx, &mut children);
+                    if inner.is_empty() && *filtering {
                         continue;
                     }
-                    count += n;
                     let is_folded = folded(&key);
                     out.push(TestRow {
                         depth,
                         label: it.name.clone(),
-                        meta: n.to_string(),
+                        meta: inner.len().to_string(),
                         style: RowStyle::Group,
                         target: RowTarget::Fold(key),
                         folded: is_folded,
                         skip: it.skip,
+                        status: RowStatus::of_group(&inner),
+                        scope: TestScope::Node { path: path.to_path_buf(), id: it.id.clone() },
                     });
+                    statuses.extend(inner);
                     if !is_folded {
                         out.extend(children);
                     }
                 }
             }
         }
-        count
+        statuses
     }
 
     let mut out = Vec::new();
@@ -248,48 +299,52 @@ pub(crate) fn test_rows(app: &HutacaApp) -> Vec<TestRow> {
         if !filter.allows_runner(p.project.runner) {
             continue;
         }
-        let ctx = RowContext { filter: &filter, folded: &folded, filtering };
+        let ctx = RowContext { filter: &filter, folded: &folded, filtering, app };
         let mut children = Vec::new();
-        let mut count = 0;
+        let mut statuses = Vec::new();
         for f in &p.files {
             if p.project.runner == Runner::Dotnet {
                 // C# files show their classes; the file name says little more.
-                count += items(&f.items, &f.path, 1, &ctx, &mut children);
+                statuses.extend(items(&f.items, &f.path, 1, &ctx, &mut children));
                 continue;
             }
             let key = format!("f:{}", f.path.display());
             let mut rows = Vec::new();
-            let n = items(&f.items, &f.path, 2, &ctx, &mut rows);
-            if n == 0 && filtering {
+            let inner = items(&f.items, &f.path, 2, &ctx, &mut rows);
+            if inner.is_empty() && filtering {
                 continue;
             }
-            count += n;
             let label = f.path.strip_prefix(&p.project.dir).unwrap_or(&f.path).to_string_lossy().replace('\\', "/");
             children.push(TestRow {
                 depth: 1,
                 label,
-                meta: n.to_string(),
+                meta: inner.len().to_string(),
                 style: RowStyle::File,
                 target: RowTarget::Fold(key.clone()),
                 folded: folded(&key),
                 skip: false,
+                status: RowStatus::of_group(&inner),
+                scope: TestScope::Node { path: f.path.clone(), id: String::new() },
             });
+            statuses.extend(inner);
             if !folded(&key) {
                 children.extend(rows);
             }
         }
-        if count == 0 && filtering {
+        if statuses.is_empty() && filtering {
             continue;
         }
         let key = format!("p:{}", p.project.dir.display());
         out.push(TestRow {
             depth: 0,
             label: p.project.name.clone(),
-            meta: format!("{} · {}", p.project.runner.label(), tests(count)),
+            meta: format!("{} · {}", p.project.runner.label(), tests(statuses.len())),
             style: RowStyle::Project,
             target: RowTarget::Fold(key.clone()),
             folded: folded(&key),
             skip: false,
+            status: RowStatus::of_group(&statuses),
+            scope: TestScope::Project(p.project.dir.clone()),
         });
         if !folded(&key) {
             out.extend(children);
@@ -298,13 +353,55 @@ pub(crate) fn test_rows(app: &HutacaApp) -> Vec<TestRow> {
     out
 }
 
+/// `12 ms`, `1.4 s`.
+pub(crate) fn duration_text(ms: f64) -> String {
+    if ms < 1000.0 { format!("{} ms", ms.round() as u64) } else { format!("{:.1} s", ms / 1000.0) }
+}
+
+/// The mark before a test row, a gutter line or a count: ✓, ✗, ○, a ring while running, an empty circle
+/// before the first run.
+pub(crate) fn paint_status(painter: &egui::Painter, center: egui::Pos2, status: RowStatus, time: f64) {
+    let r = 5.0;
+    match status {
+        RowStatus::NotRun => {
+            painter.circle_stroke(center, r - 1.0, Stroke::new(1.2, theme::TEXT_WEAK));
+        }
+        RowStatus::Skipped => {
+            painter.circle_stroke(center, r - 1.0, Stroke::new(1.2, theme::TEXT_FAINT));
+            painter
+                .line_segment([center - vec2(2.5, 0.0), center + vec2(2.5, 0.0)], Stroke::new(1.2, theme::TEXT_FAINT));
+        }
+        RowStatus::Running => {
+            // A quarter arc turning.
+            let start = (time * 6.0) as f32;
+            let points: Vec<egui::Pos2> = (0..=12)
+                .map(|k| {
+                    let a = start + k as f32 / 12.0 * std::f32::consts::PI * 1.5;
+                    center + vec2(a.cos(), a.sin()) * (r - 1.0)
+                })
+                .collect();
+            painter.add(egui::Shape::line(points, Stroke::new(1.5, theme::YELLOW)));
+        }
+        RowStatus::Passed => {
+            let s = Stroke::new(1.8, theme::GREEN);
+            painter.line_segment([center + vec2(-4.0, 0.0), center + vec2(-1.2, 3.0)], s);
+            painter.line_segment([center + vec2(-1.2, 3.0), center + vec2(4.2, -3.5)], s);
+        }
+        RowStatus::Failed => {
+            let s = Stroke::new(1.8, theme::RED);
+            painter.line_segment([center + vec2(-3.5, -3.5), center + vec2(3.5, 3.5)], s);
+            painter.line_segment([center + vec2(-3.5, 3.5), center + vec2(3.5, -3.5)], s);
+        }
+    }
+}
+
 /// A small number on an icon, as the count on VS Code's Ports tab.
-fn count_badge(ui: &Ui, center: egui::Pos2, n: usize) {
+fn count_badge(ui: &Ui, center: egui::Pos2, n: usize, fill: Color32) {
     let text = if n > 9 { "9+".to_string() } else { n.to_string() };
     let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(9.5), Color32::WHITE);
     let size = vec2((galley.size().x + 7.0).max(15.0), 15.0);
     let r = Rect::from_center_size(center, size);
-    ui.painter().rect_filled(r, 7.5, theme::ACCENT);
+    ui.painter().rect_filled(r, 7.5, fill);
     ui.painter().galley(r.center() - galley.size() / 2.0, galley, Color32::WHITE);
 }
 
@@ -870,7 +967,11 @@ impl HutacaApp {
                         ui.painter().circle_filled(r.rect.right_bottom() - vec2(7.0, 7.0), 3.5, theme::ACCENT);
                     }
                     if view == RunView::Ports && !self.ports.is_empty() {
-                        count_badge(ui, r.rect.right_bottom() - vec2(8.0, 8.0), self.ports.len());
+                        count_badge(ui, r.rect.right_bottom() - vec2(8.0, 8.0), self.ports.len(), theme::ACCENT);
+                    }
+                    let failed = self.tests.counts().1;
+                    if view == RunView::Tests && failed > 0 {
+                        count_badge(ui, r.rect.right_bottom() - vec2(8.0, 8.0), failed, theme::RED);
                     }
                     if r.clicked() {
                         chosen = Some(view);
@@ -1337,38 +1438,78 @@ impl HutacaApp {
         });
     }
 
-    /// The tests of the workspace's test projects, as a tree that folds.
+    /// The tests of the workspace's test projects, as a tree that folds, with their last results.
     fn tests_view(&mut self, ui: &mut Ui, a: &mut Vec<Action>) {
+        use crate::app::TestScope;
         ui.spacing_mut().item_spacing.y = 0.0;
+        let running = self.tests.run.is_some();
+        let has_tests = self.tests.projects.iter().any(|p| p.count() > 0);
+        let (passed, failed, skipped) = self.tests.counts();
         Self::padded(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
+            ui.add_space(2.0);
+            ui.columns(2, |cols| {
+                let w = cols[0].available_width();
+                if running {
+                    let stop = egui::Button::new(RichText::new("■  Stop").color(Color32::WHITE))
+                        .fill(theme::RED.gamma_multiply(0.8))
+                        .stroke(Stroke::NONE)
+                        .min_size(vec2(w, 26.0));
+                    if cols[0].add(stop).on_hover_text("Stop the test run").clicked() {
+                        a.push(Action::StopTests);
+                    }
+                } else if cols[0].add_enabled(has_tests, primary_button("▶  Run all").min_size(vec2(w, 26.0))).clicked()
+                {
+                    a.push(Action::RunTests(TestScope::All));
+                }
+                let w = cols[1].available_width();
+                if cols[1]
+                    .add_enabled(failed > 0 && !running, egui::Button::new("Run failed").min_size(vec2(w, 26.0)))
+                    .clicked()
+                {
+                    a.push(Action::RunTests(TestScope::Failed));
+                }
+            });
             ui.add(
                 TextEdit::singleline(&mut self.tests.filter)
                     .hint_text("Filter: name, @failed, @dotnet, @vitest")
                     .desired_width(ui.available_width()),
             );
             let total: usize = self.tests.projects.iter().map(|p| p.count()).sum();
-            let skipped: usize = self
-                .tests
-                .projects
-                .iter()
-                .flat_map(|p| &p.files)
-                .flat_map(|f| &f.items)
-                .flat_map(|i| i.tests())
-                .filter(|t| t.skip)
-                .count();
-            let projects = self.tests.projects.len();
-            let summary = if !self.tests.loaded {
-                "Looking for tests…".to_string()
-            } else {
-                let plural = |n: usize, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
-                let mut s = format!("{} in {}", plural(total, "test"), plural(projects, "project"));
-                if skipped > 0 {
-                    s.push_str(&format!(" · ○ {skipped} skipped"));
+            let plural = |n: usize, one: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {one}s") };
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let small = |t: String, c: Color32| RichText::new(t).size(theme::FS_SMALL).color(c);
+                if !self.tests.loaded {
+                    ui.label(small("Looking for tests…".into(), theme::TEXT_WEAK));
+                } else if passed + failed + skipped > 0 {
+                    ui.label(small(format!("✓ {passed}"), theme::GREEN)).on_hover_text("Passed");
+                    let failed_color = if failed > 0 { theme::RED } else { theme::TEXT_WEAK };
+                    ui.label(small(format!("✗ {failed}"), failed_color)).on_hover_text("Failed");
+                    ui.label(small(format!("○ {skipped}"), theme::TEXT_WEAK)).on_hover_text("Skipped");
+                    let time = self
+                        .tests
+                        .last_duration
+                        .filter(|_| !running)
+                        .map(|d| format!(", {}", duration_text(d.as_secs_f64() * 1000.0)));
+                    ui.label(small(
+                        format!("· {}{}", plural(total, "test"), time.unwrap_or_default()),
+                        theme::TEXT_WEAK,
+                    ));
+                } else {
+                    let projects = self.tests.projects.len();
+                    ui.label(small(
+                        format!("{} in {}", plural(total, "test"), plural(projects, "project")),
+                        theme::TEXT_WEAK,
+                    ));
                 }
-                s
-            };
-            ui.label(RichText::new(summary).size(theme::FS_SMALL).color(theme::TEXT_WEAK));
+                if let Some(run) = &self.tests.run {
+                    ui.label(small(format!("Running {}…", run.label.trim_start_matches("Tests: ")), theme::YELLOW));
+                }
+            });
+            if let Some(e) = &self.tests.error {
+                ui.add(Label::new(RichText::new(e).size(theme::FS_SMALL).color(theme::RED)).wrap());
+            }
         });
         ui.add_space(6.0);
         if self.tests.loaded && self.tests.projects.is_empty() {
@@ -1376,8 +1517,8 @@ impl HutacaApp {
                 ui.add(
                     Label::new(
                         RichText::new(
-                            "No test projects found. Hutaca looks for a .csproj that references \
-                             Microsoft.NET.Test.Sdk, and a package.json that depends on vitest, jest, or karma \
+                            "No test projects found. Hutaca looks for a .csproj that references \\
+                             Microsoft.NET.Test.Sdk, and a package.json that depends on vitest, jest, or karma \\
                              with jasmine-core.",
                         )
                         .size(theme::FS_SMALL)
@@ -1390,36 +1531,50 @@ impl HutacaApp {
         }
         let rows = test_rows(self);
         let selected = self.tests.selected.clone();
+        let time = ui.input(|i| i.time);
         for row in &rows {
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::click());
             let is_selected = match (&row.target, &selected) {
                 (RowTarget::Test { path, id, .. }, Some((sp, sid))) => path == sp && id == sid,
                 _ => false,
             };
+            let hovered = resp.hovered() || ui.rect_contains_pointer(rect);
             if is_selected {
                 ui.painter().rect_filled(rect, 0.0, theme::BG_SELECTED);
-            } else if resp.hovered() {
+            } else if hovered {
                 ui.painter().rect_filled(rect, 0.0, theme::BG_HOVER);
             }
-            let x = rect.left() + 12.0 + row.depth as f32 * 14.0;
-            let icon_rect = Rect::from_center_size(egui::pos2(x + 7.0, rect.center().y), vec2(14.0, 14.0));
-            match &row.target {
-                RowTarget::Fold(_) => {
-                    let icon = if row.folded { Icon::ChevronRight } else { Icon::Chevron };
-                    icons::paint(ui.painter(), icon, icon_rect, theme::TEXT_WEAK);
+            let x = rect.left() + 10.0 + row.depth as f32 * 14.0;
+            let mut text_left = x + 18.0;
+            if let RowTarget::Fold(_) = &row.target {
+                let icon = if row.folded { Icon::ChevronRight } else { Icon::Chevron };
+                let r = Rect::from_center_size(egui::pos2(x + 6.0, rect.center().y), vec2(13.0, 13.0));
+                icons::paint(ui.painter(), icon, r, theme::TEXT_WEAK);
+                text_left += 14.0;
+                paint_status(ui.painter(), egui::pos2(x + 23.0, rect.center().y), row.status, time);
+            } else {
+                paint_status(ui.painter(), egui::pos2(x + 7.0, rect.center().y), row.status, time);
+            }
+            // On hover, a Run button in place of the meta text.
+            let run_rect = Rect::from_center_size(egui::pos2(rect.right() - 22.0, rect.center().y), vec2(22.0, 22.0));
+            let mut meta_right = rect.right() - 12.0;
+            let mut run_clicked = false;
+            if !running {
+                // Always there, so a click lands on it even before the row shows it.
+                let run = ui.interact(run_rect, ui.scope_id().with(("run-test", &row.scope)), Sense::click());
+                if hovered || run.hovered() {
+                    let color = if run.hovered() { theme::GREEN } else { theme::GREEN.gamma_multiply(0.8) };
+                    icons::paint(ui.painter(), Icon::Run, run_rect.shrink(4.0), color);
+                    meta_right = run_rect.left() - 4.0;
                 }
-                RowTarget::Test { .. } => {
-                    // Not run yet: an empty circle, as VS Code's.
-                    let color = if row.skip { theme::TEXT_FAINT } else { theme::TEXT_WEAK };
-                    ui.painter().circle_stroke(icon_rect.center(), 4.0, Stroke::new(1.2, color));
-                }
+                run_clicked = run.on_hover_text("Run").clicked();
             }
             let meta_galley = ui.painter().layout_no_wrap(
                 row.meta.clone(),
                 egui::FontId::proportional(theme::FS_SMALL),
                 theme::TEXT_WEAK,
             );
-            let meta_x = rect.right() - 12.0 - meta_galley.size().x;
+            let meta_x = meta_right - meta_galley.size().x;
             ui.painter().galley(
                 egui::pos2(meta_x, rect.center().y - meta_galley.size().y / 2.0),
                 meta_galley,
@@ -1434,7 +1589,6 @@ impl HutacaApp {
                 RowStyle::Project => egui::FontId::new(theme::FS_UI, theme::bold()),
                 _ => egui::FontId::proportional(theme::FS_UI),
             };
-            let text_left = x + 20.0;
             let max = (meta_x - 8.0 - text_left).max(10.0);
             let mut job = egui::text::LayoutJob::simple_singleline(row.label.clone(), font, color);
             job.wrap = egui::text::TextWrapping::truncate_at_width(max);
@@ -1442,11 +1596,16 @@ impl HutacaApp {
             let tip = galley.elided;
             ui.painter().galley(egui::pos2(text_left, rect.center().y - galley.size().y / 2.0), galley, color);
             let resp = if tip { resp.on_hover_text(&row.label) } else { resp };
-            if resp.clicked() {
+            if run_clicked {
+                if let RowTarget::Test { path, id, .. } = &row.target {
+                    a.push(Action::SelectTest { path: path.clone(), id: id.clone(), line: None });
+                }
+                a.push(Action::RunTests(row.scope.clone()));
+            } else if resp.clicked() {
                 match &row.target {
                     RowTarget::Fold(key) => a.push(Action::ToggleTestRow(key.clone())),
                     RowTarget::Test { path, id, line } => {
-                        a.push(Action::SelectTest { path: path.clone(), id: id.clone(), line: *line })
+                        a.push(Action::SelectTest { path: path.clone(), id: id.clone(), line: Some(*line) })
                     }
                 }
             }
@@ -1456,22 +1615,51 @@ impl HutacaApp {
                 ui.label(RichText::new("No test matches the filter.").size(theme::FS_SMALL).color(theme::TEXT_WEAK));
             });
         }
+        if rows.iter().any(|r| r.status == RowStatus::Running) {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        }
         // The card goes with its row: a test the filter hides isn't shown.
         if let Some((path, id)) = &selected
-            && rows.iter().any(|r| matches!(&r.target, RowTarget::Test { path: p, id: i, .. } if p == path && i == id))
+            && let Some(row) = rows
+                .iter()
+                .find(|r| matches!(&r.target, RowTarget::Test { path: p, id: i, .. } if p == path && i == id))
         {
-            self.test_details(ui, path, id, a);
+            self.test_details(ui, path, id, row.status, a);
         }
     }
 
-    /// The card under the tree for the chosen test.
-    fn test_details(&self, ui: &mut Ui, path: &Path, id: &str, a: &mut Vec<Action>) {
+    /// The status of each test written in `path`, by line, for the editor's gutter.
+    pub(crate) fn test_marks(&self, path: &Path) -> std::collections::BTreeMap<usize, RowStatus> {
+        use hutaca_core::testrun::Outcome;
+        let mut out = std::collections::BTreeMap::new();
+        let Some(file) = self.tests.projects.iter().flat_map(|p| &p.files).find(|f| f.path == path) else { return out };
+        for t in file.items.iter().flat_map(|i| i.tests()) {
+            let status = if self.tests.is_pending(path, &t.id) {
+                RowStatus::Running
+            } else {
+                match self.tests.outcome(path, &t.id) {
+                    Some(Outcome::Passed) => RowStatus::Passed,
+                    Some(Outcome::Failed) => RowStatus::Failed,
+                    Some(Outcome::Skipped) => RowStatus::Skipped,
+                    None => RowStatus::NotRun,
+                }
+            };
+            out.insert(t.line, status);
+        }
+        out
+    }
+
+    /// The card under the tree for the chosen test: its last result, why it failed and where.
+    fn test_details(&self, ui: &mut Ui, path: &Path, id: &str, status: RowStatus, a: &mut Vec<Action>) {
+        use crate::app::TestScope;
         let found = self.tests.projects.iter().find_map(|p| {
             let f = p.files.iter().find(|f| f.path == path)?;
             let t = f.items.iter().flat_map(|i| i.tests()).find(|t| t.id == id)?;
             Some((p, t.clone()))
         });
         let Some((project, test)) = found else { return };
+        let result = self.tests.results.get(&(path.to_path_buf(), id.to_string()));
+        let root = self.root.clone().unwrap_or_default();
         ui.add_space(12.0);
         Frame::new().outer_margin(Margin { left: 12, right: 12, top: 0, bottom: 16 }).show(ui, |ui| {
             Frame::new()
@@ -1482,30 +1670,92 @@ impl HutacaApp {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 8.0;
+                    let link = |ui: &mut Ui, text: String, file: &Path, line: usize, a: &mut Vec<Action>| {
+                        let r = ui
+                            .add(
+                                Label::new(RichText::new(text).size(theme::FS_SMALL).color(theme::BLUE))
+                                    .sense(Sense::click()),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if r.clicked() {
+                            a.push(Action::OpenFile(file.to_path_buf(), Some((line, 0))));
+                        }
+                    };
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.add(Label::new(theme::strong(&test.name, 13.0).color(theme::TEXT_BRIGHT)).wrap());
                         let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         let place = format!("{file}:{} · {}", test.line + 1, project.project.runner.label());
-                        let link = ui
-                            .add(
-                                Label::new(RichText::new(place).size(theme::FS_SMALL).color(theme::BLUE))
-                                    .sense(Sense::click()),
-                            )
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if link.clicked() {
-                            a.push(Action::OpenFile(path.to_path_buf(), Some((test.line, 0))));
-                        }
+                        link(ui, place, path, test.line, a);
                     });
-                    ui.add(Label::new(mono(&test.id, theme::TEXT_WEAK).size(11.0)).wrap());
-                    let status = if test.skip {
-                        "○ Skipped"
-                    } else if test.dynamic {
-                        "Not run yet · its title is made when it runs"
-                    } else {
-                        "Not run yet"
+                    let time = result.and_then(|r| r.duration_ms).map(duration_text);
+                    let (status_text, color) = match status {
+                        RowStatus::Running => ("Running…".to_string(), theme::YELLOW),
+                        RowStatus::Passed => {
+                            (format!("✓ Passed{}", time.map(|t| format!(" in {t}")).unwrap_or_default()), theme::GREEN)
+                        }
+                        RowStatus::Failed => {
+                            (format!("✗ Failed{}", time.map(|t| format!(" after {t}")).unwrap_or_default()), theme::RED)
+                        }
+                        RowStatus::Skipped => ("○ Skipped".to_string(), theme::TEXT_WEAK),
+                        RowStatus::NotRun if test.skip => ("○ Skipped (not run yet)".to_string(), theme::TEXT_WEAK),
+                        RowStatus::NotRun => ("Not run yet".to_string(), theme::TEXT_WEAK),
                     };
-                    ui.label(RichText::new(status).size(theme::FS_SMALL).color(theme::TEXT_WEAK));
+                    ui.label(RichText::new(status_text).size(theme::FS_SMALL).color(color));
+                    let runs = result.map(|r| r.runs.as_slice()).unwrap_or_default();
+                    // A theory or `each`: one line per row of data.
+                    if runs.len() > 1 {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            for r in runs {
+                                let (mark, c) = match r.outcome {
+                                    hutaca_core::testrun::Outcome::Passed => ("✓", theme::GREEN),
+                                    hutaca_core::testrun::Outcome::Failed => ("✗", theme::RED),
+                                    hutaca_core::testrun::Outcome::Skipped => ("○", theme::TEXT_WEAK),
+                                };
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    ui.label(RichText::new(mark).color(c).size(theme::FS_SMALL));
+                                    ui.add(Label::new(mono(&r.name, theme::TEXT).size(11.0)).truncate());
+                                });
+                            }
+                        });
+                    }
+                    for r in runs.iter().filter(|r| r.message.is_some()) {
+                        let failed = r.outcome == hutaca_core::testrun::Outcome::Failed;
+                        let message = r.message.clone().unwrap_or_default();
+                        let (fill, stroke, text) = if failed {
+                            (
+                                Color32::from_rgb(0x2d, 0x1b, 0x1b),
+                                Color32::from_rgb(0x5c, 0x2b, 0x2b),
+                                Color32::from_rgb(0xf2, 0xb8, 0xb0),
+                            )
+                        } else {
+                            (theme::BG_APP, theme::BORDER, theme::TEXT_WEAK)
+                        };
+                        if runs.len() > 1 {
+                            ui.add(Label::new(mono(&r.name, theme::TEXT_WEAK).size(11.0)).truncate());
+                        }
+                        Frame::new().fill(fill).stroke(Stroke::new(1.0, stroke)).corner_radius(4).inner_margin(8).show(
+                            ui,
+                            |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.add(Label::new(mono(&message, text).size(11.5)).wrap());
+                            },
+                        );
+                        if let Some((file, line)) = &r.location {
+                            let shown = hutaca_core::workspace::display_path(&root, file);
+                            link(ui, format!("{shown}:{}", line + 1), file, *line, a);
+                        }
+                    }
+                    let running = self.tests.run.is_some();
+                    let label = if result.is_some() { "Run again" } else { "Run" };
+                    if ui
+                        .add_enabled(!running, primary_button(label).min_size(vec2(ui.available_width(), 28.0)))
+                        .clicked()
+                    {
+                        a.push(Action::RunTests(TestScope::Node { path: path.to_path_buf(), id: id.to_string() }));
+                    }
                 });
         });
     }
@@ -1813,6 +2063,18 @@ impl HutacaApp {
                     let warnings = problems.iter().filter(|p| matches!(p.severity, Severity::Warning)).count();
                     if item(ui, format!("⊗ {errors}   ⚠ {warnings}"), "Problems").clicked() {
                         a.push(Action::ShowBottom(BottomTab::Problems));
+                    }
+                    let (passed, failed, _) = self.tests.counts();
+                    let tests_text = if self.tests.run.is_some() {
+                        Some(format!("Testing…  ✓ {passed}  ✗ {failed}"))
+                    } else {
+                        (passed + failed > 0).then(|| format!("✓ {passed}  ✗ {failed}"))
+                    };
+                    if let Some(text) = tests_text
+                        && item(ui, text, "Test Explorer").clicked()
+                    {
+                        self.run_open = true;
+                        self.run_view = RunView::Tests;
                     }
                     if let Some(d) = &self.debug {
                         let state = if d.starting {
@@ -2151,7 +2413,9 @@ impl HutacaApp {
                 let labels = ("Show callers   Ctrl+F12".to_string(), "Go to definition   F12".to_string());
                 let (matches, current_match) =
                     if self.find.open { (&self.find.matches[..], self.find.current) } else { (&[][..], None) };
+                let marks = self.test_marks(&path);
                 let state = EditorState {
+                    tests: Some(&marks),
                     breakpoints: bps.as_ref(),
                     debug_line,
                     problems: &problem_refs,
@@ -2162,6 +2426,9 @@ impl HutacaApp {
                     let out = editor::show(ui, &mut self.docs[i], &state, (&labels.0, &labels.1));
                     if let Some(line) = out.toggled_breakpoint {
                         a.push(Action::ToggleBreakpoint(path.clone(), line));
+                    }
+                    if let Some(line) = out.run_test {
+                        a.push(Action::RunTestAt(path.clone(), line));
                     }
                     if let Some(old) = out.previous_text {
                         a.push(Action::Edited(path.clone(), old));

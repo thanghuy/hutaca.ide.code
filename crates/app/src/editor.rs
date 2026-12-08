@@ -9,7 +9,7 @@
 //! (move, duplicate, comment) still come from `hutaca_core::edit`.
 
 use std::cell::OnceCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,6 +20,8 @@ use egui::{
     Align, Event, Galley, Id, Key, Modifiers, Rect, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use hutaca_core::edit::{self, Command};
+
+use crate::ui::RowStatus;
 use hutaca_core::highlight::{Token, tokenize};
 use hutaca_core::{Language, Problem, Severity, TokenKind};
 use hutaca_text::cursor::{CharClass, CursorConfig, Selection, WordClassifier, WordNavigation};
@@ -617,6 +619,8 @@ pub struct EditorState<'a> {
     /// Find-in-file matches (char ranges, sorted) and the current one.
     pub matches: &'a [std::ops::Range<usize>],
     pub current_match: Option<usize>,
+    /// The tests written at these lines, with their last result: a mark in the gutter that runs them.
+    pub tests: Option<&'a BTreeMap<usize, RowStatus>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -628,6 +632,8 @@ pub enum EditorAction {
 #[derive(Default)]
 pub struct EditorOutput {
     pub toggled_breakpoint: Option<usize>,
+    /// The test mark at this line was clicked.
+    pub run_test: Option<usize>,
     pub changed: bool,
     /// The text before this frame's edit.
     pub previous_text: Option<String>,
@@ -721,7 +727,9 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
     let (row_h, char_w) = ui.ctx().fonts_mut(|f| (f.row_height(&font), f.glyph_width(&font, '0')));
     let lines = doc.line_count();
     let digits = lines.to_string().len().max(3) as f32;
-    let gutter_w = 22.0 + digits * char_w + 18.0;
+    // A column for test marks, left of the breakpoints, when the file has tests.
+    let marks_w = if state.tests.is_some_and(|t| !t.is_empty()) { 18.0 } else { 0.0 };
+    let gutter_w = 22.0 + digits * char_w + 18.0 + marks_w;
     let id = editor_id(&doc.path);
     doc.refresh();
 
@@ -1024,6 +1032,11 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
     let gutter_resp = ui.interact(gutter, id.with("gutter"), Sense::click());
     let hover_line =
         gutter_resp.hover_pos().map(|p| ((p.y - origin.y) / row_h).floor().max(0.0) as usize).filter(|l| *l < lines);
+    let on_marks = gutter_resp.hover_pos().is_some_and(|p| p.x < gutter.left() + marks_w)
+        && hover_line.is_some_and(|l| state.tests.is_some_and(|t| t.contains_key(&l)));
+    if state.tests.is_some_and(|t| t.values().any(|s| *s == RowStatus::Running)) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+    }
     painter.rect_filled(gutter, 0.0, theme::BG_EDITOR);
     for line in first..last {
         let mid = row_y(line) + row_h / 2.0;
@@ -1035,10 +1048,19 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
             font.clone(),
             number_color,
         );
-        let dot = pos2(gutter.left() + 11.0, mid);
+        let dot = pos2(gutter.left() + marks_w + 11.0, mid);
+        if let Some(status) = state.tests.and_then(|t| t.get(&line)) {
+            let at = pos2(gutter.left() + 10.0, mid);
+            if hover_line == Some(line) && on_marks {
+                let r = Rect::from_center_size(at, vec2(14.0, 14.0));
+                crate::icons::paint(&painter, crate::icons::Icon::Run, r, theme::GREEN);
+            } else {
+                crate::ui::paint_status(&painter, at, *status, ui.input(|i| i.time));
+            }
+        }
         if state.breakpoints.is_some_and(|b| b.contains(&line)) {
             painter.circle_filled(dot, 5.0, theme::RED);
-        } else if hover_line == Some(line) {
+        } else if hover_line == Some(line) && !on_marks {
             painter.circle_filled(dot, 5.0, theme::RED.gamma_multiply(0.35));
         }
         if state.debug_line == Some(line) {
@@ -1059,7 +1081,14 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
     if gutter_resp.clicked()
         && let Some(line) = hover_line
     {
-        out.toggled_breakpoint = Some(line);
+        if on_marks {
+            out.run_test = Some(line);
+        } else {
+            out.toggled_breakpoint = Some(line);
+        }
+    }
+    if on_marks {
+        gutter_resp.clone().on_hover_text("Run test");
     }
     if gutter_resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -1111,8 +1140,14 @@ mod tests {
             events,
             ..Default::default()
         };
-        let state =
-            EditorState { breakpoints: None, debug_line: None, problems: &[], matches: &[], current_match: None };
+        let state = EditorState {
+            breakpoints: None,
+            debug_line: None,
+            problems: &[],
+            matches: &[],
+            current_match: None,
+            tests: None,
+        };
         let mut out = EditorOutput::default();
         ctx.run_ui(input, |ui| out = show(ui, doc, &state, ("", ""))).textures_delta.clear();
         out

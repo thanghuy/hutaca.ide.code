@@ -15,7 +15,8 @@ use hutaca_core::format::{self, Finder, Formatter, Pick, Settings};
 use hutaca_core::git::GitStatus;
 use hutaca_core::lang::Family;
 use hutaca_core::search::SearchHit;
-use hutaca_core::testing::{ProjectTests, TestCache};
+use hutaca_core::testing::{ItemKind, ProjectTests, Runner, TestCache, TestItem};
+use hutaca_core::testrun::{self, Outcome, Target, TestCommand, TestResult};
 use hutaca_core::workspace::{self, FileOpError, TreeNode};
 use hutaca_core::{ConfigKind, Language, Problem, RunConfig, ports, problems};
 use hutaca_dap::{DapEvent, DebugSession, LaunchPlan, SessionEvent, StackFrame, Variable};
@@ -62,9 +63,86 @@ pub struct TestExplorer {
     pub selected: Option<(PathBuf, String)>,
     /// Found once at least: until then the view says it is looking.
     pub loaded: bool,
+    /// The last result of each test, by file and id.
+    pub results: HashMap<(PathBuf, String), TestOutcome>,
+    /// Tests waiting for, or in, a run.
+    pub pending: BTreeSet<(PathBuf, String)>,
+    pub run: Option<TestRun>,
+    /// Why the last run gave no results (its build failed), shown above the tree.
+    pub error: Option<String>,
+    /// How long the last runs took, all projects together.
+    pub last_duration: Option<Duration>,
+    queue: VecDeque<QueuedRun>,
+    runs: u64,
+    /// In tests: the command run in place of the runner, `{report}` standing for the report's path.
+    #[cfg(test)]
+    pub fake_command: Option<String>,
     cache: Arc<Mutex<TestCache>>,
     scanning: bool,
     last_scan: Option<Instant>,
+}
+
+impl TestExplorer {
+    pub fn outcome(&self, path: &Path, id: &str) -> Option<Outcome> {
+        self.results.get(&(path.to_path_buf(), id.to_string())).map(|r| r.outcome)
+    }
+
+    pub fn is_pending(&self, path: &Path, id: &str) -> bool {
+        self.pending.contains(&(path.to_path_buf(), id.to_string()))
+    }
+
+    /// (passed, failed, skipped) among the tests that ran.
+    pub fn counts(&self) -> (usize, usize, usize) {
+        let mut c = (0, 0, 0);
+        for r in self.results.values() {
+            match r.outcome {
+                Outcome::Passed => c.0 += 1,
+                Outcome::Failed => c.1 += 1,
+                Outcome::Skipped => c.2 += 1,
+            }
+        }
+        c
+    }
+}
+
+/// What happened to a test the last time it ran: every row of a theory or `each`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TestOutcome {
+    pub outcome: Outcome,
+    pub duration_ms: Option<f64>,
+    pub runs: Vec<TestResult>,
+}
+
+/// What a Run button asks for.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum TestScope {
+    All,
+    Failed,
+    /// A project, by its folder.
+    Project(PathBuf),
+    /// A file (empty id), a group or a test.
+    Node {
+        path: PathBuf,
+        id: String,
+    },
+}
+
+struct QueuedRun {
+    project: PathBuf,
+    targets: Vec<Target>,
+    /// The tests the run is for: only theirs results are kept.
+    covers: Vec<(PathBuf, String)>,
+}
+
+/// A test run in progress.
+pub struct TestRun {
+    pub pid: ProcessId,
+    pub project: PathBuf,
+    pub label: String,
+    command: TestCommand,
+    covers: Vec<(PathBuf, String)>,
+    output: String,
+    started: Instant,
 }
 
 /// An address a running app said it listens on.
@@ -97,6 +175,7 @@ pub enum BottomTab {
 pub enum ProcKind {
     Run,
     Build,
+    Test,
 }
 
 pub struct Proc {
@@ -371,14 +450,19 @@ pub enum Action {
     OpenUrl(String),
     /// Turn `run.open_browser` on or off.
     ToggleOpenBrowser,
-    /// Choose a test and show it in the editor.
+    /// Choose a test, and show it in the editor at `line`.
     SelectTest {
         path: PathBuf,
         id: String,
-        line: usize,
+        line: Option<usize>,
     },
     /// Fold or unfold a row of the Test Explorer.
     ToggleTestRow(String),
+    RunTests(TestScope),
+    /// Stop the test run and forget the ones waiting.
+    StopTests,
+    /// Run the test at this line of this file (the editor gutter).
+    RunTestAt(PathBuf, usize),
     NextTab,
     PreviousTab,
     /// A line command on the active editor (from the palette).
@@ -719,6 +803,237 @@ impl HutacaApp {
         self.settings = settings;
         self.settings_error = error;
         self.find_tests();
+    }
+
+    // ----- Test runs ---------------------------------------------------------------
+
+    /// The test whose line this is in `path`, if any.
+    pub fn test_at(&self, path: &Path, line: usize) -> Option<String> {
+        let file = self.tests.projects.iter().flat_map(|p| &p.files).find(|f| f.path == path)?;
+        file.items.iter().flat_map(|i| i.tests()).find(|t| t.line == line).map(|t| t.id.clone())
+    }
+
+    /// Queues runs for `scope`, one per project, and starts the first.
+    pub fn run_tests(&mut self, scope: TestScope) {
+        let mut queued = Vec::new();
+        for p in &self.tests.projects {
+            let all_tests = || -> Vec<(PathBuf, String)> {
+                p.files
+                    .iter()
+                    .flat_map(|f| f.items.iter().flat_map(|i| i.tests()).map(|t| (f.path.clone(), t.id.clone())))
+                    .collect()
+            };
+            let (targets, covers): (Vec<Target>, Vec<(PathBuf, String)>) = match &scope {
+                TestScope::All => (Vec::new(), all_tests()),
+                TestScope::Project(dir) if *dir == p.project.dir => (Vec::new(), all_tests()),
+                TestScope::Project(_) => continue,
+                TestScope::Failed => {
+                    let failed: Vec<(PathBuf, String)> = all_tests()
+                        .into_iter()
+                        .filter(|(f, id)| self.tests.outcome(f, id) == Some(Outcome::Failed))
+                        .collect();
+                    let targets = failed
+                        .iter()
+                        .map(|(file, id)| Target { file: file.clone(), id: id.clone(), kind: ItemKind::Test })
+                        .collect();
+                    (targets, failed)
+                }
+                TestScope::Node { path, id } => {
+                    let Some(f) = p.files.iter().find(|f| &f.path == path) else { continue };
+                    if id.is_empty() {
+                        let covers =
+                            f.items.iter().flat_map(|i| i.tests()).map(|t| (f.path.clone(), t.id.clone())).collect();
+                        // vstest has no file filter: run the file's classes.
+                        let targets = if p.project.runner == Runner::Dotnet {
+                            f.items
+                                .iter()
+                                .map(|i| Target { file: f.path.clone(), id: i.id.clone(), kind: i.kind })
+                                .collect()
+                        } else {
+                            vec![Target { file: f.path.clone(), id: String::new(), kind: ItemKind::Group }]
+                        };
+                        (targets, covers)
+                    } else {
+                        let Some(item) = find_item(&f.items, id) else { continue };
+                        let covers = item.tests().iter().map(|t| (f.path.clone(), t.id.clone())).collect();
+                        (vec![Target { file: f.path.clone(), id: item.id.clone(), kind: item.kind }], covers)
+                    }
+                }
+            };
+            if covers.is_empty() {
+                continue;
+            }
+            // Karma can only run everything.
+            let (targets, covers) =
+                if p.project.runner == Runner::Karma { (Vec::new(), all_tests()) } else { (targets, covers) };
+            queued.push(QueuedRun { project: p.project.dir.clone(), targets, covers });
+        }
+        if queued.is_empty() {
+            if scope == TestScope::Failed {
+                self.toast("No failed tests to run.".to_string());
+            }
+            return;
+        }
+        if self.tests.run.is_none() && self.tests.queue.is_empty() {
+            self.tests.last_duration = Some(Duration::ZERO);
+        }
+        for q in queued {
+            self.tests.pending.extend(q.covers.iter().cloned());
+            self.tests.queue.push_back(q);
+        }
+        self.tests.error = None;
+        self.start_next_test_run();
+    }
+
+    fn start_next_test_run(&mut self) {
+        while self.tests.run.is_none() {
+            let Some(q) = self.tests.queue.pop_front() else { return };
+            let Some(project) =
+                self.tests.projects.iter().find(|p| p.project.dir == q.project).map(|p| p.project.clone())
+            else {
+                continue;
+            };
+            let dir = std::env::temp_dir().join("hutaca-tests");
+            let _ = std::fs::create_dir_all(&dir);
+            self.tests.runs += 1;
+            // Distinct across Hutaca windows too.
+            let run = u64::from(std::process::id()) * 1_000_000 + self.tests.runs;
+            let command = testrun::command(&project, &q.targets, &dir, run);
+            #[cfg(test)]
+            let command = match &self.tests.fake_command {
+                Some(fake) => {
+                    let report = command.report.as_ref().map_or(String::new(), |r| r.to_string_lossy().into_owned());
+                    TestCommand { command: fake.replace("{report}", &report), ..command }
+                }
+                None => command,
+            };
+            if let Some(report) = &command.report {
+                let _ = std::fs::remove_file(report);
+            }
+            let label = format!("Tests: {}", project.name);
+            self.build_problems.remove(&label);
+            match self.spawn_process(&label, &command.command, command.cwd.clone(), BTreeMap::new(), ProcKind::Test) {
+                Some(pid) => {
+                    self.tests.run = Some(TestRun {
+                        pid,
+                        project: project.dir.clone(),
+                        label,
+                        command,
+                        covers: q.covers,
+                        output: String::new(),
+                        started: Instant::now(),
+                    });
+                }
+                None => {
+                    for c in &q.covers {
+                        self.tests.pending.remove(c);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn stop_tests(&mut self) {
+        self.tests.queue.clear();
+        self.tests.pending.clear();
+        if let Some(pid) = self.tests.run.as_ref().map(|r| r.pid)
+            && let Some(p) = self.procs.get_mut(&pid)
+        {
+            p.stopped = true;
+            p.handle.stop(Duration::from_secs(3));
+        }
+    }
+
+    /// The run's process exited: read its report and keep the results of the tests it was for.
+    fn finish_test_run(&mut self, stopped: bool) {
+        let Some(run) = self.tests.run.take() else { return };
+        if let Some(d) = &mut self.tests.last_duration {
+            *d += run.started.elapsed();
+        }
+        for c in &run.covers {
+            self.tests.pending.remove(c);
+        }
+        let project = self.tests.projects.iter().find(|p| p.project.dir == run.project).cloned();
+        if stopped || project.is_none() {
+            self.start_next_test_run();
+            return;
+        }
+        let project = project.unwrap();
+        let report = testrun::read_report(&project.project, &run.command, &run.output);
+        if let Some(path) = &run.command.report {
+            let _ = std::fs::remove_file(path);
+        }
+        match report {
+            Ok(report) => {
+                let mut found: HashMap<(PathBuf, String), Vec<TestResult>> = HashMap::new();
+                for r in report.results {
+                    if let Some(key) = testrun::locate(&project, &r) {
+                        found.entry(key).or_default().push(r);
+                    }
+                }
+                let skipped = |key: &(PathBuf, String)| {
+                    project
+                        .files
+                        .iter()
+                        .filter(|f| f.path == key.0)
+                        .flat_map(|f| f.items.iter().flat_map(|i| i.tests()))
+                        .any(|t| t.id == key.1 && t.skip)
+                };
+                for key in &run.covers {
+                    let broken = report.broken.iter().find(|(f, _)| f == &key.0 || same_file(f, &key.0));
+                    let outcome = match (found.remove(key), broken) {
+                        (Some(runs), _) => {
+                            let outcome = if runs.iter().any(|r| r.outcome == Outcome::Failed) {
+                                Outcome::Failed
+                            } else if runs.iter().any(|r| r.outcome == Outcome::Passed) {
+                                Outcome::Passed
+                            } else {
+                                Outcome::Skipped
+                            };
+                            let ms: Vec<f64> = runs.iter().filter_map(|r| r.duration_ms).collect();
+                            let duration_ms = (!ms.is_empty()).then(|| ms.iter().sum());
+                            TestOutcome { outcome, duration_ms, runs }
+                        }
+                        (None, Some((file, why))) => TestOutcome {
+                            outcome: Outcome::Failed,
+                            duration_ms: None,
+                            runs: vec![TestResult {
+                                file: Some(file.clone()),
+                                id: key.1.clone(),
+                                name: key.1.clone(),
+                                outcome: Outcome::Failed,
+                                duration_ms: None,
+                                message: Some(why.clone()),
+                                location: None,
+                            }],
+                        },
+                        // Karma names only failures; a test it skips is one written skipped.
+                        (None, None) if report.rest_passed => TestOutcome {
+                            outcome: if skipped(key) { Outcome::Skipped } else { Outcome::Passed },
+                            duration_ms: None,
+                            runs: Vec::new(),
+                        },
+                        // Not in the report: it didn't run (filtered out by the runner, or gone).
+                        (None, None) => {
+                            self.tests.results.remove(key);
+                            continue;
+                        }
+                    };
+                    self.tests.results.insert(key.clone(), outcome);
+                }
+            }
+            Err(e) => {
+                let problems = self.build_problems.get(&run.label).map_or(0, Vec::len);
+                let why = if problems > 0 {
+                    let plural = if problems == 1 { "problem" } else { "problems" };
+                    format!("{}: the build failed ({problems} {plural}, see Problems)", project.project.name)
+                } else {
+                    format!("{}: {e}. See the Output panel.", project.project.name)
+                };
+                self.tests.error = Some(why);
+            }
+        }
+        self.start_next_test_run();
     }
 
     /// Looks for tests again in the background; only files changed since the last look are read.
@@ -2098,6 +2413,10 @@ impl HutacaApp {
                         let config = p.config.clone();
                         self.ports.push(OpenPort { config, pid: id, url: a.url, port: a.port, open: false });
                     }
+                    if let Some(run) = self.tests.run.as_mut().filter(|r| r.pid == id) {
+                        run.output.push_str(&text);
+                        run.output.push('\n');
+                    }
                     let Some(p) = self.procs.get(&id) else { continue };
                     if let Some(problem) = problems::parse_line(&text, &cwd) {
                         let list = self.build_problems.entry(p.config.clone()).or_default();
@@ -2124,6 +2443,9 @@ impl HutacaApp {
                     }
                     if self.pending_debug.as_ref().is_some_and(|(pid, _, _)| *pid == id) {
                         finished_build = Some(code);
+                    }
+                    if self.tests.run.as_ref().is_some_and(|r| r.pid == id) {
+                        self.finish_test_run(p.stopped);
                     }
                 }
             }
@@ -2415,7 +2737,17 @@ impl HutacaApp {
             Action::ToggleOpenBrowser => self.toggle_open_browser(),
             Action::SelectTest { path, id, line } => {
                 self.tests.selected = Some((path.clone(), id));
-                self.open_file(&path, Some((line, 0)));
+                if let Some(line) = line {
+                    self.open_file(&path, Some((line, 0)));
+                }
+            }
+            Action::RunTests(scope) => self.run_tests(scope),
+            Action::StopTests => self.stop_tests(),
+            Action::RunTestAt(path, line) => {
+                if let Some(id) = self.test_at(&path, line) {
+                    self.tests.selected = Some((path.clone(), id.clone()));
+                    self.run_tests(TestScope::Node { path, id });
+                }
             }
             Action::ToggleTestRow(key) => {
                 if !self.tests.collapsed.remove(&key) {
@@ -2720,6 +3052,15 @@ fn missing_program(command: &str, cwd: &Path, code: Option<i32>) -> Option<Strin
         }
     };
     missing.then_some(program)
+}
+
+/// The item `id` among `items` and their children.
+fn find_item<'a>(items: &'a [TestItem], id: &str) -> Option<&'a TestItem> {
+    items.iter().find_map(|i| if i.id == id { Some(i) } else { find_item(&i.children, id) })
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
 }
 
 /// Opens `url` with the system's handler for web pages.
@@ -3202,7 +3543,7 @@ mod tests {
         // Choosing a test opens its file at its line.
         let row = crate::ui::test_rows(&app).into_iter().find(|r| r.label == "Adds_ten_percent").unwrap();
         let crate::ui::RowTarget::Test { path, id, line } = row.target else { panic!() };
-        app.apply(Action::SelectTest { path: path.clone(), id: id.clone(), line });
+        app.apply(Action::SelectTest { path: path.clone(), id: id.clone(), line: Some(line) });
         let doc = app.active_doc().unwrap();
         assert!(doc.path.ends_with("OneApi.Tests/OrderTotalsTests.cs"));
         assert_eq!(doc.goto, Some((35, 0)));
@@ -3210,6 +3551,111 @@ mod tests {
             app.tests.selected,
             Some((doc.path.clone(), "OneApi.Tests.OrderTotalsTests+WithVat.Adds_ten_percent".into()))
         );
+    }
+
+    #[test]
+    fn runs_tests_and_shows_what_the_report_says() {
+        let (dir, mut app) = scratch(&[
+            ("shop/package.json", r#"{"devDependencies":{"vitest":"^3.0.0"}}"#),
+            (
+                "shop/a.test.ts",
+                "describe('g', () => {\n  it('ok', () => {});\n  it('bad', () => { throw new Error('nope'); });\n  \
+                 it.each([1, 2])('n %i', () => {});\n  it.skip('later', () => {});\n});\n",
+            ),
+        ]);
+        wait(&mut app, |a| a.tests.loaded);
+        let file = root(&app).join("shop/a.test.ts");
+        // The report Vitest would write.
+        let a = |title: &str, status: &str, failure: &str| {
+            serde_json::json!({"ancestorTitles": ["g"], "title": title, "status": status, "duration": 3.0,
+                "failureMessages": if failure.is_empty() { vec![] } else { vec![failure.to_string()] }})
+        };
+        let report = serde_json::json!({"testResults": [{"name": file.to_string_lossy(), "status": "failed", "message": "",
+        "assertionResults": [
+            a("ok", "passed", ""),
+            a("bad", "failed", &format!("Error: nope\n    at {}:3:28\n    at node_modules/x.js:1:1", file.display())),
+            a("n 1", "passed", ""),
+            a("n 2", "failed", "AssertionError: expected 2 to be 1"),
+            a("later", "skipped", ""),
+        ]}]});
+        let saved = dir.path().join("report.json");
+        std::fs::write(&saved, report.to_string()).unwrap();
+        app.tests.fake_command = Some(if cfg!(windows) {
+            format!("copy /Y \"{}\" \"{{report}}\" >NUL", saved.display())
+        } else {
+            format!("cp '{}' '{{report}}'", saved.display())
+        });
+
+        app.apply(Action::RunTests(TestScope::All));
+        assert!(app.tests.is_pending(&file, "g > ok"));
+        wait(&mut app, |a| a.tests.run.is_none());
+        assert_eq!(app.tests.error, None);
+        let outcome = |app: &HutacaApp, id: &str| app.tests.outcome(&file, id);
+        assert_eq!(outcome(&app, "g > ok"), Some(Outcome::Passed));
+        assert_eq!(outcome(&app, "g > bad"), Some(Outcome::Failed));
+        assert_eq!(outcome(&app, "g > n %i"), Some(Outcome::Failed), "one row of the each failed");
+        assert_eq!(outcome(&app, "g > later"), Some(Outcome::Skipped));
+        assert_eq!(app.tests.counts(), (1, 2, 1));
+        let bad = &app.tests.results[&(file.clone(), "g > bad".to_string())];
+        assert_eq!(bad.runs[0].message.as_deref(), Some("Error: nope"));
+        assert_eq!(bad.runs[0].location, Some((file.clone(), 2)));
+        assert_eq!(app.tests.results[&(file.clone(), "g > n %i".to_string())].runs.len(), 2);
+
+        // The tree and the gutter show it.
+        let rows = crate::ui::test_rows(&app);
+        let status = |label: &str| rows.iter().find(|r| r.label == label).unwrap().status;
+        use crate::ui::RowStatus;
+        assert_eq!(
+            (status("shop"), status("g"), status("ok"), status("later")),
+            (RowStatus::Failed, RowStatus::Failed, RowStatus::Passed, RowStatus::Skipped)
+        );
+        let marks = app.test_marks(&file);
+        assert_eq!(marks.get(&1), Some(&RowStatus::Passed));
+        assert_eq!(marks.get(&2), Some(&RowStatus::Failed));
+        app.tests.filter = "@failed".into();
+        let failed: Vec<String> = crate::ui::test_rows(&app)
+            .iter()
+            .filter(|r| r.style == crate::ui::RowStyle::Test)
+            .map(|r| r.label.clone())
+            .collect();
+        assert_eq!(failed, vec!["bad", "n %i"]);
+        app.tests.filter.clear();
+
+        // Run failed: only those two are run again; the others keep their results.
+        app.apply(Action::RunTests(TestScope::Failed));
+        assert!(app.tests.is_pending(&file, "g > bad") && !app.tests.is_pending(&file, "g > ok"));
+        wait(&mut app, |a| a.tests.run.is_none());
+        assert_eq!(app.tests.counts(), (1, 2, 1));
+
+        // The gutter's mark runs the test at its line.
+        app.apply(Action::RunTestAt(file.clone(), 1));
+        assert_eq!(app.tests.selected, Some((file.clone(), "g > ok".to_string())));
+        assert!(app.tests.is_pending(&file, "g > ok"));
+        wait(&mut app, |a| a.tests.run.is_none());
+        assert_eq!(outcome(&app, "g > ok"), Some(Outcome::Passed));
+    }
+
+    #[test]
+    fn a_test_build_that_fails_says_so_and_fills_problems() {
+        let (_dir, mut app) = scratch(&[
+            (
+                "T/T.csproj",
+                r#"<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" /></ItemGroup></Project>"#,
+            ),
+            ("T/ATests.cs", "namespace T;\npublic class ATests\n{\n    [Fact] public void A() { }\n}\n"),
+        ]);
+        wait(&mut app, |a| a.tests.loaded);
+        let cs = root(&app).join("T/ATests.cs");
+        let line = format!("{}(4,12): error CS1002: ; expected [T.csproj]", cs.display());
+        app.tests.fake_command =
+            Some(if cfg!(windows) { format!("echo {line}& exit /b 1") } else { format!("echo '{line}'; exit 1") });
+        app.apply(Action::RunTests(TestScope::All));
+        wait(&mut app, |a| a.tests.run.is_none());
+        assert_eq!(app.tests.error.as_deref(), Some("T: the build failed (1 problem, see Problems)"));
+        assert!(app.tests.results.is_empty());
+        let problems = app.all_problems();
+        assert_eq!(problems.len(), 1);
+        assert_eq!((problems[0].line, problems[0].path.clone()), (3, cs));
     }
 
     #[test]

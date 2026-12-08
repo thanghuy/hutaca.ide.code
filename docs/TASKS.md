@@ -122,7 +122,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] M6: editor của Hutaca dùng `crates/text`: `Document` giữ `hutaca_text::Editor` (piece tree, cursor, undo của VS Code), mở file giữ nguyên kiểu xuống dòng và BOM; `set_text` (format, replace all, nạp lại) chỉ sửa phần khác nên là một bước undo và cursor đi theo code; lệnh theo dòng (`hutaca_core::edit`) chạy thành một bước undo. Editor tự vẽ thay `TextEdit` của egui: chỉ vẽ các dòng đang thấy, nhiều cursor (Ctrl+Alt+↑/↓, Alt+click, Esc), chọn bằng chuột (kéo, đúp chọn từ, ba lần chọn dòng), copy/cut cả dòng khi không chọn gì và dán lại phía trên, IME. `language-configuration.json` của C#, Razor, TS/JS, HTML, CSS/SCSS, JSON, XML, Markdown, YAML, SQL lấy từ VS Code (`crates/core/languages`). Test: test cũ của app vẫn xanh, thêm test gõ/undo/multi-cursor/copy-dán/`set_text` trên egui không cửa sổ
 - [x] M7: tab Ports ở khung phải (URL từ log, kiểm tra TCP, cổng bị chiếm, mở trình duyệt khi sẵn sàng)
 - [x] M8: Test Explorer, tìm test (xUnit/NUnit/MSTest, Vitest/Jest/Jasmine) không cần build
-- [ ] M9: Test Explorer, chạy test và đọc kết quả (TRX, JSON Vitest/Jest, output Karma), gutter, status bar
+- [x] M9: Test Explorer, chạy test và đọc kết quả (TRX, JSON Vitest/Jest, output Karma), gutter, status bar
 - [ ] M10: gỡ lỗi test và attach vào tiến trình đang chạy
 - [ ] M11: `crates/text/src/textmate`: port vscode-textmate + Oniguruma + theme, khớp colorize-results của VS Code
 - [ ] M12: tô màu tăng dần theo dòng trong editor, bỏ giới hạn 2 MB
