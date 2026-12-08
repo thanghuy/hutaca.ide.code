@@ -31,6 +31,13 @@ fn hint(ui: &mut Ui, text: &str) {
     ui.add(Label::new(RichText::new(text).color(theme::TEXT_FAINT).size(theme::FS_SMALL)).wrap());
 }
 
+/// The pointing hand over something that does a thing when clicked.
+fn hand(r: &egui::Response) {
+    if r.hovered() && r.enabled() {
+        r.ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+}
+
 /// A full-width list row with hover and selected backgrounds.
 fn row(
     ui: &mut Ui,
@@ -56,6 +63,7 @@ fn row(
         });
     })
     .response
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// A status dot.
@@ -1248,6 +1256,7 @@ impl HutacaApp {
                 }
             })
             .response;
+        hand(&resp);
         if resp.clicked() {
             a.push(Action::SelectConfig(i));
         }
@@ -1449,7 +1458,7 @@ impl HutacaApp {
                 &mut on,
                 RichText::new("Open the browser when a web app is ready").size(theme::FS_SMALL).color(theme::TEXT),
             );
-            if check.on_hover_text(tip).clicked() {
+            if check.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
                 a.push(Action::ToggleOpenBrowser);
             }
         });
@@ -1555,6 +1564,7 @@ impl HutacaApp {
                 (RowTarget::Test { path, id, .. }, Some((sp, sid))) => path == sp && id == sid,
                 _ => false,
             };
+            hand(&resp);
             let hovered = resp.hovered() || ui.rect_contains_pointer(rect);
             if is_selected {
                 ui.painter().rect_filled(rect, 0.0, theme::BG_SELECTED);
@@ -1996,7 +2006,9 @@ impl HutacaApp {
                 last = Some(&hit.path);
             }
             let text = mono(format!("{:>4}  {}", hit.line + 1, hit.text), theme::TEXT);
-            if ui.add(Label::new(text).truncate().sense(Sense::click())).clicked() {
+            let hit_row = ui.add(Label::new(text).truncate().sense(Sense::click()));
+            hand(&hit_row);
+            if hit_row.clicked() {
                 a.push(Action::OpenFile(hit.path.clone(), Some((hit.line, hit.column))));
             }
         }
@@ -2024,7 +2036,10 @@ impl HutacaApp {
                     _ => theme::TEXT_WEAK,
                 };
                 ui.label(mono(format!("{status:>2}"), color));
-                if ui.add(Label::new(mono(path, theme::TEXT)).truncate().sense(Sense::click())).clicked()
+                if ui
+                    .add(Label::new(mono(path, theme::TEXT)).truncate().sense(Sense::click()))
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
                     && let Some(root) = &self.root
                 {
                     a.push(Action::OpenFile(root.join(path), None));
@@ -2265,6 +2280,7 @@ impl HutacaApp {
             ui.painter().layout_no_wrap(tab.name.clone(), font, if active { theme::TEXT } else { theme::TEXT_WEAK });
         let size = vec2(galley.size().x + 52.0, 24.0);
         let (rect, r) = ui.allocate_exact_size(size, Sense::click());
+        hand(&r);
         let close_rect = Rect::from_center_size(egui::pos2(rect.right() - 13.0, rect.center().y), vec2(16.0, 16.0));
         let pointer = ui.input(|i| i.pointer.hover_pos());
         let over_close = r.hovered() && pointer.is_some_and(|p| close_rect.contains(p));
@@ -2627,6 +2643,7 @@ impl HutacaApp {
                             );
                             let w = 12.0 + badge.size().x + 6.0 + name.size().x + 30.0;
                             let (rect, r) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
+                            hand(&r);
                             let painter = ui.painter();
                             if active {
                                 painter.rect_filled(rect, 0.0, theme::BG_EDITOR);
@@ -2927,6 +2944,7 @@ impl HutacaApp {
                                 }
                             })
                             .response;
+                        hand(&resp);
                         if resp.clicked() {
                             pick = Some(i);
                         }
@@ -3419,6 +3437,7 @@ fn tree_node(
             ui.add_space(indent);
             icons::inline(ui, if open { Icon::Chevron } else { Icon::ChevronRight }, theme::TEXT_WEAK, 14.0);
             ui.add(Label::new(RichText::new(&node.name).color(theme::TEXT)).sense(Sense::click()).truncate())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
         });
         if r.inner.clicked() {
             toggled.push(node.path.clone());
@@ -3435,6 +3454,7 @@ fn tree_node(
             let is_active = active == Some(node.path.as_path());
             let text = RichText::new(&node.name).color(if is_active { theme::ACCENT } else { theme::TEXT_WEAK });
             let r = ui.add(Label::new(text).sense(Sense::click()).truncate());
+            hand(&r);
             if r.clicked() {
                 a.push(Action::OpenFile(node.path.clone(), None));
             }

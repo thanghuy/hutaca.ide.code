@@ -165,6 +165,8 @@ pub fn apply(ctx: &egui::Context) {
         egui::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(130) };
     visuals.popup_shadow = egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(110) };
     visuals.hyperlink_color = BLUE;
+    // Every egui Button (dialogs, menus, text buttons) shows the pointing hand.
+    visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
     // Selections and focus in the accent, not egui's blue.
     visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(0xf0, 0x74, 0x2b, 0x55);
     visuals.selection.stroke = Stroke::new(1.0, ACCENT);
