@@ -58,7 +58,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [ ] Tab trong ô Tìm nhảy sang ô Thay bằng
 - [x] Breakpoint tự dời khi thêm/xóa dòng phía trên (gửi lại cho debugger nếu đang debug)
 - [ ] Tô màu theo vùng nhìn thấy cho file rất lớn (hiện tô cả file, có cache theo revision)
-- [ ] Undo theo nhóm, đa con trỏ (chưa cần — AI sửa code)
+- [x] Undo theo nhóm, đa con trỏ (M6: qua `crates/text`)
 
 ## 4. Ctrl+F12: hàm nào gọi
 
