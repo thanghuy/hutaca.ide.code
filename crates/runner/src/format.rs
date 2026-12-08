@@ -125,9 +125,11 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn pipes_through_a_program() {
-        let cat = Formatter::Prettier("cat".into()); // `cat --stdin-filepath x` fails: shows the error path
+        // `cat --stdin-filepath x` fails: shows the error path. GNU cat says
+        // "unrecognized option '--stdin-filepath'", BSD/macOS cat "illegal option -- -".
+        let cat = Formatter::Prettier("cat".into());
         let err = run(&cat, Path::new("/x/a.ts"), Path::new("/"), "x").unwrap_err();
-        assert!(err.contains("stdin-filepath"), "{err}");
+        assert!(err.contains("option"), "{err}");
         // Bigger than a pipe's buffer both ways.
         let big = "đặt order\n".repeat(50_000);
         let echoed = pipe(command(Path::new("cat"), Path::new("/")), &big, Duration::from_secs(10)).unwrap();
