@@ -11,7 +11,8 @@
 #
 # Usage: scripts/install-debuggers.sh [--no-lsp] [--from DIR]
 #   --from DIR  install from archives already in DIR (no internet, e.g. a
-#               network that blocks GitHub): netcoredbg-<os>-<arch>.tar.gz and
+#               network that blocks GitHub): netcoredbg-<os>-<arch>.tar.gz (.zip
+#               on Apple silicon) and
 #               js-debug-dap-v<version>.tar.gz, downloaded and checked elsewhere.
 set -euo pipefail
 
@@ -44,7 +45,8 @@ latest_asset() {
       END { emit() }'
 }
 
-# repo, pattern, folder to extract into: a checked .tar.gz, from GitHub or --from.
+# repo, pattern, folder to extract into: a checked .tar.gz or .zip, from GitHub
+# or --from.
 fetch_and_extract() {
   local file
   if [ -n "$from" ]; then
@@ -53,7 +55,8 @@ fetch_and_extract() {
     echo "    from $file (sha256 $(sha256 "$file"))"
   else
     local url sum
-    read -r url sum < <(latest_asset "$1" "$2")
+    url=""; sum=""
+    read -r url sum < <(latest_asset "$1" "$2") || true
     [ -n "$url" ] || { echo "    no release asset matching $2 in $1" >&2; return 1; }
     file="$tmp/$(basename "$url")"
     curl -fsSL --proto '=https' --tlsv1.2 -o "$file" "$url"
@@ -64,20 +67,28 @@ fetch_and_extract() {
       echo "    $url (warning: GitHub publishes no SHA-256 for it; sha256 $(sha256 "$file"))"
     fi
   fi
-  tar -xzf "$file" -C "$3"
+  case "$file" in
+    *.zip) unzip -qo "$file" -x '__MACOSX/*' -d "$3" ;;
+    *)     tar -xzf "$file" -C "$3" ;;
+  esac
 }
 
 echo "==> netcoredbg"
 case "$os-$arch" in
   Linux-x86_64)  pat="netcoredbg-linux-amd64.tar.gz" ;;
   Linux-aarch64|Linux-arm64) pat="netcoredbg-linux-arm64.tar.gz" ;;
-  Darwin-*)      pat="netcoredbg-osx-amd64.tar.gz" ;; # Apple Silicon runs it with Rosetta 2
+  Darwin-arm64)  pat="netcoredbg-osx-arm64.zip" ;;
+  Darwin-x86_64) pat="netcoredbg-osx-amd64" ;; # newest releases ship none; --from an older one
   *) pat="" ;;
 esac
 if [ -n "$pat" ]; then
   rm -rf "$TOOLS/netcoredbg"
-  fetch_and_extract Samsung/netcoredbg "$pat" "$TOOLS"
-  echo "    $TOOLS/netcoredbg/netcoredbg"
+  if fetch_and_extract Samsung/netcoredbg "$pat" "$TOOLS"; then
+    chmod +x "$TOOLS/netcoredbg/netcoredbg"
+    echo "    $TOOLS/netcoredbg/netcoredbg"
+  else
+    echo "    netcoredbg not installed; install it yourself and put it on PATH" >&2
+  fi
 else
   echo "    no netcoredbg build for $os-$arch; install it yourself and put it on PATH"
 fi
@@ -90,8 +101,14 @@ echo "    $TOOLS/js-debug/src/dapDebugServer.js"
 if [ "$lsp" = 1 ]; then
   echo "==> language servers"
   if command -v dotnet >/dev/null; then
-    dotnet tool update -g csharp-ls >/dev/null 2>&1 || dotnet tool install -g csharp-ls
-    echo "    csharp-ls (in ~/.dotnet/tools)"
+    # csharp-ls 0.29.0 on NuGet is a broken package ("DotnetToolSettings.xml
+    # was not found"); fall back to 0.28.0 so the newest one is still tried first.
+    if dotnet tool update -g csharp-ls >/dev/null 2>&1 ||
+       dotnet tool update -g csharp-ls --version 0.28.0 >/dev/null 2>&1; then
+      echo "    csharp-ls (in ~/.dotnet/tools)"
+    else
+      echo "    csharp-ls failed to install (Ctrl+F12 still works by text search)" >&2
+    fi
   else
     echo "    dotnet not found: skipping csharp-ls (Ctrl+F12 still works by text search)"
   fi
