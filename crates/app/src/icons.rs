@@ -378,6 +378,8 @@ pub fn button(ui: &mut Ui, icon: Icon, color: Color32, size: f32, tooltip: &str)
         let color = if ui.is_enabled() { color } else { theme::TEXT_FAINT };
         paint(ui.painter(), icon, rect.shrink(size * 0.12), color);
     }
+    // A hand over a button that does something, as on the web.
+    let response = if ui.is_enabled() { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
     if tooltip.is_empty() { response } else { response.on_hover_text(tooltip) }
 }
 

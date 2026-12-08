@@ -1567,7 +1567,7 @@ impl HutacaApp {
                     icons::paint(ui.painter(), Icon::Run, run_rect.shrink(4.0), color);
                     meta_right = run_rect.left() - 4.0;
                 }
-                run_clicked = run.on_hover_text("Run").clicked();
+                run_clicked = run.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Run").clicked();
             }
             let meta_galley = ui.painter().layout_no_wrap(
                 row.meta.clone(),
@@ -2267,6 +2267,7 @@ impl HutacaApp {
         if r.hovered() || active {
             if over_close {
                 painter.rect_filled(close_rect, 4.0, theme::BG_CARD_HOVER);
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             icons::paint(painter, Icon::Close, close_rect, theme::TEXT_WEAK);
         }
@@ -2629,6 +2630,7 @@ impl HutacaApp {
                             let over_close = r.hover_pos().is_some_and(|p| close.contains(p));
                             if over_close {
                                 painter.rect_filled(close, 4.0, theme::BG_CARD_HOVER);
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                             }
                             if d.is_dirty() && !over_close {
                                 icons::paint(painter, Icon::Dot, close, theme::TEXT_WEAK);
