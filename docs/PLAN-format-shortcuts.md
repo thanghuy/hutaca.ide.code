@@ -50,7 +50,8 @@ gửi `textDocument/formatting`, áp `TextEdit[]` từ cuối lên đầu (đổ
 ### 3.4 Áp kết quả — `app.rs`
 - Một lần sửa (một Ctrl+Z). Bỏ qua nếu người dùng gõ thêm trong lúc chờ (revision khác).
 - **Breakpoint và con trỏ đi theo dòng** nhờ `text::map_lines` mới: diff theo dòng (bỏ qua khác biệt
-  khoảng trắng) bằng crate `similar`; dùng cho format và cho nạp lại từ đĩa.
+  khoảng trắng) bằng crate `similar`; dùng cho format và cho nạp lại từ đĩa. (Từ M5 của
+  `PLAN-vscode-rust.md`: `follow::LineMap`, dùng diff của VS Code port sang Rust.)
 - **Format khi lưu** (`on_save`): Ctrl+S → format → lưu. Lưu tất cả cũng vậy.
 
 ### 3.5 Cấu hình chuẩn — lệnh "Tạo cấu hình format chuẩn"

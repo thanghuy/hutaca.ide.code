@@ -878,13 +878,13 @@ impl HutacaApp {
 
     /// One edit; breakpoints and the cursor follow their lines.
     fn apply_format(&mut self, i: usize, text: String) {
-        let mapper = hutaca_core::text::LineMapper::new(&self.docs[i].text, &text);
+        let mapper = hutaca_core::follow::LineMap::new(&self.docs[i].text, &text);
         let (line, column) = self.docs[i].cursor;
         let old_line = self.docs[i].line_text(line).to_string();
         self.docs[i].set_text(text);
         let path = self.docs[i].path.clone();
         if let Some(set) = self.breakpoints.get(&path) {
-            let moved: BTreeSet<usize> = set.iter().map(|&l| mapper.map(l)).collect();
+            let moved = mapper.lines(set);
             if &moved != set {
                 self.breakpoints.insert(path.clone(), moved.clone());
                 if let Some(s) = self.debug.as_ref().and_then(|d| d.session.clone()) {
@@ -895,7 +895,7 @@ impl HutacaApp {
         if self.active == Some(i) {
             // Same place in the line's text when its indentation changed.
             let indent = |t: &str| t.chars().take_while(|c| c.is_whitespace()).count();
-            let new_line = mapper.map(line);
+            let new_line = mapper.line(line);
             let (was, now) = (indent(&old_line), indent(self.docs[i].line_text(new_line)));
             let column = if column >= was { column - was + now } else { column.min(now) };
             self.docs[i].goto = Some((new_line, column));
@@ -1857,7 +1857,7 @@ impl HutacaApp {
 
     /// Same, after changes all over the file (format, reload, replace all).
     fn remap_breakpoints(&mut self, path: &Path, old: &str) {
-        self.move_breakpoints(path, old, hutaca_core::text::map_lines);
+        self.move_breakpoints(path, old, hutaca_core::follow::map_lines);
     }
 
     fn move_breakpoints(&mut self, path: &Path, old: &str, map: fn(&str, &str, &BTreeSet<usize>) -> BTreeSet<usize>) {

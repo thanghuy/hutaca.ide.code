@@ -6,11 +6,16 @@
 //! them in an interval tree. A breakpoint is an empty decoration at the start of its line that never grows,
 //! as VS Code's: Enter at the start of the line takes it down with the code, Enter at its end leaves it. A
 //! problem is one at its position.
+//!
+//! A change all over the file (format, a file rewritten on disk, replace all) would pile them up that way.
+//! [`LineMap`] maps them through VS Code's diff instead (`hutaca_text::diff`): each line goes where its code
+//! went, re-indented, split or joined.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use hutaca_text::{ContentChange, DecorationOptions, Decorations, Stickiness};
+use hutaca_text::diff::{DiffOptions, LinesDiff, diff_lines, split_lines};
+use hutaca_text::{ContentChange, DecorationOptions, Decorations, Position, Stickiness};
 
 use crate::problems::Problem;
 use crate::text::LineIndex;
@@ -137,6 +142,68 @@ pub fn follow_problems(problems: &mut [Problem], path: &Path, old: &str, new: &s
     }
 }
 
+/// Where lines of a text are after a change all over it, through VS Code's diff (lines that differ only in
+/// leading and trailing white space are the same line).
+pub struct LineMap {
+    diff: Option<LinesDiff>,
+    /// Each old line's indentation, in bytes: a line is where its first character goes.
+    indents: Vec<usize>,
+    new_lines: usize,
+}
+
+impl LineMap {
+    pub fn new(old: &str, new: &str) -> Self {
+        let (a, b) = (split_lines(old), split_lines(new));
+        let indents = a.iter().map(|l| l.len() - l.trim_start().len()).collect();
+        let options = DiffOptions {
+            ignore_trim_whitespace: true,
+            max_computation_time: Some(std::time::Duration::from_millis(500)),
+            ..DiffOptions::default()
+        };
+        let diff = (old != new).then(|| diff_lines(&a, &b, &options));
+        Self { diff, indents, new_lines: b.len() }
+    }
+
+    /// Where `pos` of the old text is in the new: moved with the last character change before it. A position
+    /// inside text that was replaced goes to the start of its replacement.
+    pub fn position(&self, pos: Position) -> Position {
+        let Some(diff) = &self.diff else { return pos };
+        let mut at = pos;
+        for c in diff.changes.iter().flat_map(|c| &c.inner) {
+            let (o, m) = (c.original, c.modified);
+            if o.start > pos {
+                break;
+            }
+            at = if pos < o.end {
+                m.start
+            } else if pos.line == o.end.line {
+                Position::new(m.end.line, m.end.column + (pos.column - o.end.column))
+            } else {
+                Position::new(m.end.line + (pos.line - o.end.line), pos.column)
+            };
+        }
+        Position::new(at.line.min(self.new_lines.saturating_sub(1)), at.column)
+    }
+
+    /// Where line `line` (from 0) of the old text is in the new.
+    pub fn line(&self, line: usize) -> usize {
+        let indent = self.indents.get(line).copied().unwrap_or(0);
+        self.position(Position::new(line, indent)).line
+    }
+
+    pub fn lines(&self, lines: &BTreeSet<usize>) -> BTreeSet<usize> {
+        lines.iter().map(|&l| self.line(l)).collect()
+    }
+}
+
+/// Where breakpoint `lines` of `old` are in `new` after a change all over the file ([`LineMap`]).
+pub fn map_lines(old: &str, new: &str, lines: &BTreeSet<usize>) -> BTreeSet<usize> {
+    if old == new || lines.is_empty() {
+        return lines.clone();
+    }
+    LineMap::new(old, new).lines(lines)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +246,39 @@ mod tests {
             follow_points(old, new, &[(3, 1), (5, 1)], Stickiness::NeverGrowsWhenTypingAtEdges),
             vec![(3, 1), (5, 4)]
         );
+    }
+
+    #[test]
+    fn lines_follow_a_reformat() {
+        let old = "class A {\nvoid B(){\nx=1;\n  y();\n}\n}\n";
+        // Re-indented, a line split in two, spaces added: each line is still found.
+        let new = "class A\n{\n    void B()\n    {\n        x = 1;\n        y();\n    }\n}\n";
+        assert_eq!(map_lines(old, new, &set(&[1, 2, 3, 5])), set(&[2, 4, 5, 7]));
+        // A deleted line maps to the line that took its place; past the end, to the last line.
+        assert_eq!(map_lines("a\nb\nc", "a\nc", &set(&[1, 2])), set(&[1]));
+        assert_eq!(LineMap::new("a\nb\nc", "a").line(2), 0);
+        // Lines moved down by an insertion far above, and joined into one.
+        let old = "x\nfn f() {\n    a();\n    b();\n}\n";
+        let new = "use y;\n\nx\nfn f() { a(); b(); }\n";
+        assert_eq!(map_lines(old, new, &set(&[0, 1, 2, 3])), set(&[2, 3]));
+    }
+
+    #[test]
+    fn reindenting_keeps_every_line() {
+        // A formatter that only changes indentation: every line stays itself, whatever the code.
+        let mut seed = 7u64;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        for _ in 0..50 {
+            let words = ["if (x) {", "}", "a();", "", "return b;", "else {", "// c", "x = y + 1;"];
+            let lines: Vec<&str> = (0..1 + next(40)).map(|_| words[next(words.len() as u64) as usize]).collect();
+            let old = lines.join("\n");
+            let new: Vec<String> = lines.iter().map(|l| format!("{}{l}", " ".repeat(next(9) as usize))).collect();
+            let all: BTreeSet<usize> = (0..lines.len()).collect();
+            assert_eq!(map_lines(&old, &new.join("\n"), &all), all, "{old:?}");
+        }
     }
 
     #[test]
