@@ -224,7 +224,7 @@ Các mốc của giai đoạn 0 + 1:
 |---|---|---|
 | M0 ✅ | Ghim VS Code `a0a27bd3`; công cụ chuyển test TS → bảng dữ liệu (input, thao tác, kết quả) | Chạy được bộ test mẫu: `tools/vscode-oracle` |
 | M1 ✅ | Piece tree + bộ dựng (BOM, EOL, chuẩn hoá CRLF), tra dòng/cột ↔ offset | Qua test port từ `pieceTreeTextBuffer.test.ts` + fuzz đối chiếu với `String`: `crates/text` |
-| M2 | Edit stack: áp nhiều edit một lần, undo/redo theo nhóm | Qua test `editStack` / `textModel` liên quan |
+| M2 ✅ | Edit stack: áp nhiều edit một lần, undo/redo theo nhóm | Qua test `editableTextModel*` / `textChange` (chạy chính test VS Code, ghi lại input) + chuỗi undo/redo ngẫu nhiên so với `TextModel` của VS Code: `TextModel` trong `crates/text` |
 | M3 | Cursor + selection + multi-cursor, thao tác từ, `language-configuration.json` (auto-close, onEnterRules, indent) | Qua test `cursor.test.ts` phần chọn lọc |
 | M4 | Decoration trên interval tree (đi theo khi sửa) | Breakpoint / Problems của Hutaca dùng được |
 | M5 | Diff (`defaultLinesDiffComputer`), tìm kiếm trong model | Format giữ breakpoint dùng diff mới |

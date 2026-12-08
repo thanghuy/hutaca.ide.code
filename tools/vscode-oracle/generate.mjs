@@ -1,5 +1,5 @@
 // Produces crates/text/tests/fixtures/piece_tree.json: edits on text buffers and what VS Code's own piece tree
-// returns after them. The Rust tests replay the edits and compare.
+// returns after them. The Rust tests replay the edits and compare. Then text_model.json (text-model.mjs).
 //
 //   npm install
 //   node generate.mjs --vscode /path/to/vscode      (a checkout of the commit in VSCODE_COMMIT)
@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { extractCases } from './extract.mjs';
+import { generateTextModel } from './text-model.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -239,3 +240,5 @@ console.log(`${extracted.length} tests from VS Code (${skipped.length} skipped),
 for (const d of disagreements) {
 	console.log(`VS Code disagrees with its own text: ${d.where}: ${d.bugs.map((b) => `${b.what} ${JSON.stringify(b.vscode)}, should be ${JSON.stringify(b.expected)}`).join('; ')}`);
 }
+
+await generateTextModel({ vscode, commit, dir, out: join(dirname(out), 'text_model.json') });

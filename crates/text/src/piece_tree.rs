@@ -285,7 +285,8 @@ impl PieceTree {
         None
     }
 
-    fn is_char_boundary(&self, offset: usize) -> bool {
+    /// `offset` is not inside a UTF-8 character (the end of the text, and past it, count as boundaries).
+    pub fn is_char_boundary(&self, offset: usize) -> bool {
         self.byte_at(offset).is_none_or(|b| (b as i8) >= -0x40)
     }
 

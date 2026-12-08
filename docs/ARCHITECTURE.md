@@ -3,7 +3,7 @@
 ```
 crates/
   rpc     khung Content-Length + JSON, luồng đọc nền (dùng chung cho LSP và DAP)
-  text    bộ đệm văn bản (piece table) theo đúng hành vi của VS Code, chưa có crate nào dùng (giai đoạn 1 của PLAN-vscode-rust)
+  text    bộ đệm văn bản (piece table) và TextModel (nhóm edit, undo/redo) theo đúng hành vi của VS Code, chưa có crate nào dùng (giai đoạn 1 của PLAN-vscode-rust)
   core    không có UI, không có tiến trình: ngôn ngữ, tô màu, tìm hàm gọi, cấu hình, workspace, Problems, tìm kiếm, git
   lsp     client Language Server: tìm server, đồng bộ tài liệu, call hierarchy, definition, diagnostics
   dap     client Debug Adapter: netcoredbg (stdio), js-debug (TCP), phiên debug với bắt tay và phiên con
@@ -25,4 +25,4 @@ crates/
 - **Không tự viết parser cho C#/TS:** LSP lo độ chính xác; phần tìm văn bản là dự phòng nhanh, đủ tốt cho code ứng dụng thường gặp.
 - **DAP chứ không gọi trực tiếp debugger:** cùng một client cho .NET và trình duyệt, đổi adapter là xong.
 - **Cấu hình TOML** đọc được và sửa tay được; không có thì tự nhận từ file dự án.
-- **Port từ VS Code thì lấy chính VS Code làm đáp án**: `tools/vscode-oracle` chạy mã nguồn VS Code (bản ghim trong `VSCODE_COMMIT`) để sinh fixture; test Rust phát lại và so sánh, không cần Node. `crates/text` giữ mô hình piece table của VS Code nhưng cân bằng bằng treap (tổng của cả cây con ở mỗi nút) thay cho cây đỏ-đen chỉ biết cây con bên trái: ít trường hợp hơn, hành vi như nhau.
+- **Port từ VS Code thì lấy chính VS Code làm đáp án**: `tools/vscode-oracle` chạy mã nguồn VS Code (bản ghim trong `VSCODE_COMMIT`) để sinh fixture; test Rust phát lại và so sánh, không cần Node. `crates/text` giữ mô hình piece table của VS Code nhưng cân bằng bằng treap (tổng của cả cây con ở mỗi nút) thay cho cây đỏ-đen chỉ biết cây con bên trái: ít trường hợp hơn, hành vi như nhau. Undo/redo áp lại đúng văn bản đã ghi (VS Code áp lại qua bước chuẩn hoá xuống dòng, nên với file nhiều kiểu xuống dòng thì undo không trả về y nguyên); đổi EOL luôn là một bước undo riêng.

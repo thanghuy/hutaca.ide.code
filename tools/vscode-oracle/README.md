@@ -14,10 +14,13 @@ npm install
 node generate.mjs --vscode ../vscode
 ```
 
-Rồi chạy `cargo test -p hutaca-text`. Khi đổi `VSCODE_COMMIT` (theo VS Code bản mới), sinh lại và xem diff của
+Lệnh trên sinh hai file: `piece_tree.json` (M1) và `text_model.json` (M2, từ `text-model.mjs`). Rồi chạy
+`cargo test -p hutaca-text`. Khi đổi `VSCODE_COMMIT` (theo VS Code bản mới), sinh lại và xem diff của
 file fixture: chỗ nào đổi là chỗ VS Code đổi hành vi.
 
 ## Cách làm
+
+### Piece tree (`generate.mjs`, fixture `piece_tree.json`)
 
 1. **Bundle mã nguồn VS Code** (`pieceTreeTextBufferBuilder.ts` và mọi thứ nó import) bằng esbuild, rồi gọi
    thẳng các lớp của VS Code trong Node.
@@ -31,6 +34,23 @@ file fixture: chỗ nào đổi là chỗ VS Code đổi hành vi.
 4. **Đối chiếu VS Code với chính văn bản**: mỗi câu trả lời (số dòng, nội dung dòng, đầu dòng, vị trí ↔ offset,
    đoạn văn bản) cũng được tính lại từ chuỗi thuần. Chỗ VS Code trả lời sai thì fixture giữ đáp án đúng và ghi
    câu trả lời của VS Code vào `vscode_bugs`.
+
+### Nhóm edit và undo/redo (`text-model.mjs`, fixture `text_model.json`)
+
+1. **Chạy chính test của VS Code, không đọc mã**: bundle `editableTextModel.test.ts`,
+   `editableTextModelAuto.test.ts`, `textChange.test.ts` với `suite` / `test` giả, và thay module helper bằng
+   hàm ghi lại: mỗi lần test gọi `testApplyEditsWithSyncedModels(...)` hay `compressConsecutiveTextChanges(...)`
+   thì input được ghi lại. Test dựng trên `assertSyncedModels` (sự kiện lồng nhau) thì bỏ qua; các test gọi
+   model trực tiếp (chồng lấn, bỏ `\r` cuối trong file CRLF) được port tay trong `crates/text/tests/text_model.rs`.
+2. **Phát lại trên `TextModel` thật của VS Code** (`createTextModel` của bộ test, có undo service): kết quả, các
+   `TextChange`, áp nghịch đảo phải về văn bản gốc.
+3. **Ngẫu nhiên có seed**: 80 nhóm edit (có chạm nhau, chèn cùng chỗ, `\r` cuối, chồng lấn), 120 cặp nhóm để gộp
+   (có ký tự nhiều byte), 40 chuỗi × 60 bước: push, đóng bước, mở lại, undo, redo, đổi EOL; mỗi bước ghi văn bản,
+   EOL, `versionId`, `alternativeVersionId`, `canUndo`, `canRedo`.
+4. **Đối chiếu với chuỗi thuần** như M1: nhóm edit được tính lại trên chuỗi; mỗi bước undo được ghi văn bản trước
+   và sau nên undo/redo nào cũng được kiểm. Bản ghim hiện tại: không có chỗ nào VS Code trả lời khác.
+
+Code test của VS Code import `sinon` nhưng không gọi tới: bundle thay bằng module rỗng.
 
 Offset và cột trong fixture theo kiểu VS Code: đơn vị UTF-16, dòng và cột đếm từ 1. Test Rust đổi sang byte
 UTF-8, đếm từ 0.

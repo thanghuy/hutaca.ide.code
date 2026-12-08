@@ -115,7 +115,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 
 - [x] M0: `tools/vscode-oracle` chạy mã nguồn VS Code (ghim `a0a27bd3`) để sinh đáp án; biến 74 test của `pieceTreeTextBuffer.test.ts` thành dữ liệu, thêm 36 kịch bản ngẫu nhiên có seed và 38 trường hợp dựng buffer; đối chiếu từng câu trả lời của VS Code với chính văn bản (tìm ra 2 lỗi của VS Code)
 - [x] M1: `crates/text`: piece table (buffer gốc chỉ đọc + buffer thêm vào), treap, `\r\n` không bao giờ bị tách giữa hai piece, gõ liên tiếp nối vào một piece; bộ dựng (BOM, EOL theo đa số, chuẩn hoá); dòng/cột ↔ offset theo byte UTF-8. Test: 664 trạng thái khớp VS Code, fuzz 150 seed × 200 thao tác so với `String`, 20 000 thao tác trên file 1 MB
-- [ ] M2: edit stack, undo/redo theo nhóm
+- [x] M2: `TextModel` trong `crates/text`: áp một nhóm edit một lần (sắp xếp, báo chồng lấn, cho phép chạm nhau, chuẩn hoá xuống dòng như VS Code), undo/redo theo bước (nhóm nối vào bước đang mở tới khi `push_stack_element`, gộp thay đổi như `compressConsecutiveTextChanges`), giữ trạng thái con trỏ của editor, `version_id` / `alternative_version_id`, đổi EOL là một bước undo. Test: 123 nhóm edit (43 từ test VS Code), 129 ca gộp, 40 chuỗi × 60 bước undo/redo khớp VS Code; fuzz 200 seed undo/redo và 2000 seed gộp so với chuỗi thuần
 - [ ] M3: cursor, multi-cursor, `language-configuration.json`
 - [ ] M4: decoration đi theo khi sửa
 - [ ] M5: diff, tìm kiếm trong model
