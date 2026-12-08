@@ -6,6 +6,8 @@
 //! - [`TextBufferBuilder`] reads a file in chunks: BOM, line endings, and normalizing them as VS Code does.
 //! - [`TextModel`] applies groups of [`Edit`]s at once and undoes and redoes them in steps, keeping version
 //!   numbers as VS Code does.
+//! - [`Decorations`] are ranges that follow the text as it is edited (breakpoints, problems, highlights),
+//!   kept in an interval tree.
 //! - [`Editor`] is a model with cursors: selections, multi-cursor, moving by characters, lines and words.
 //!
 //! Offsets and columns are UTF-8 bytes, lines and columns count from 0. A line ends at `\r\n`, `\r` or `\n`,
@@ -13,12 +15,14 @@
 
 mod builder;
 pub mod cursor;
+mod decorations;
 mod edit;
 mod model;
 mod piece_tree;
 
 pub use builder::{BuiltText, Eol, TextBufferBuilder};
-pub use cursor::{CursorConfig, Editor, Selection};
+pub use cursor::{CursorConfig, Editor, Selection, Stickiness};
+pub use decorations::{Decoration, DecorationId, DecorationOptions, Decorations};
 pub use edit::{ContentChange, Edit, EditError, TextChange, compress};
 pub use model::{Applied, Restored, TextModel};
 pub use piece_tree::{Chunks, PieceTree, Position};

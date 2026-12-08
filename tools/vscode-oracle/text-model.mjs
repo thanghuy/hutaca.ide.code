@@ -66,7 +66,7 @@ const noSinon = {
 	},
 };
 
-async function bundle(dir, name, contents, vscode, plugins) {
+export async function bundle(dir, name, contents, vscode, plugins) {
 	const outfile = join(dir, `${name}.mjs`);
 	await esbuild.build({
 		stdin: { contents, resolveDir: vscode, loader: 'ts' },
@@ -110,7 +110,7 @@ async function runTests(dir, vscode, files) {
 	return oracle;
 }
 
-function rng(seed) {
+export function rng(seed) {
 	let a = seed >>> 0;
 	return () => {
 		a = (a + 0x6d2b79f5) >>> 0;
@@ -185,7 +185,7 @@ const alphabets = [
 ];
 
 /** Offsets VS Code's positions can express: not inside a surrogate pair, not between \r and \n. */
-function boundaries(text) {
+export function boundaries(text) {
 	const out = [];
 	for (let i = 0; i <= text.length; i++) {
 		const low = text.charCodeAt(i) >= 0xdc00 && text.charCodeAt(i) <= 0xdfff;

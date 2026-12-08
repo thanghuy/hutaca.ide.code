@@ -10,6 +10,7 @@ use std::ops::Range;
 
 use crate::PieceTree;
 use crate::builder::{BuiltText, Eol, TextBufferBuilder, normalize};
+use crate::decorations::{Decoration, DecorationId, DecorationOptions, Decorations};
 use crate::edit::{ContentChange, Edit, EditError, TextChange, compress};
 
 /// What [`TextModel::apply_edits`] did.
@@ -72,6 +73,7 @@ pub struct TextModel<C = ()> {
     trim_auto_whitespace: bool,
     /// Lines left holding only indentation the user did not type, from the last edits, last line first.
     auto_whitespace_lines: Option<Vec<usize>>,
+    decorations: Decorations,
 }
 
 impl<C: Clone> TextModel<C> {
@@ -93,6 +95,7 @@ impl<C: Clone> TextModel<C> {
             future: Vec::new(),
             trim_auto_whitespace: true,
             auto_whitespace_lines: None,
+            decorations: Decorations::new(),
         }
     }
 
@@ -194,8 +197,13 @@ impl<C: Clone> TextModel<C> {
         if self.eol == eol {
             return false;
         }
+        // Decorations keep their lines and columns.
+        let old = self.tree.clone();
         self.tree = PieceTree::from(normalize(&self.tree.text(), eol).as_str());
         self.eol = eol;
+        // One that an edit left between a `\r` and its `\n` is at the end of that line, as VS Code shows it.
+        let tree = &self.tree;
+        self.decorations.remap(|offset| tree.offset_at(old.position_at(before_line_break(&old, offset))));
         self.increase_version();
         true
     }
@@ -333,6 +341,95 @@ impl<C: Clone> TextModel<C> {
         });
     }
 
+    /// The decorations: ranges that follow the text as it is edited, undo and redo included.
+    pub fn decorations(&self) -> &Decorations {
+        &self.decorations
+    }
+
+    /// A range made valid for the text: inside it, on characters, start before end
+    /// (`_validateRangeRelaxedNoAllocations`).
+    fn valid_range(&self, range: Range<usize>) -> Range<usize> {
+        let fit = |mut at: usize| {
+            at = at.min(self.tree.len());
+            while !self.tree.is_char_boundary(at) {
+                at -= 1;
+            }
+            at
+        };
+        let (a, b) = (fit(range.start), fit(range.end));
+        a.min(b)..a.max(b)
+    }
+
+    /// Replaces the decorations `old` of `owner` with `new` (`deltaDecorations`); see [`Decorations::delta`].
+    /// Ranges are made valid for the text first.
+    pub fn delta_decorations(
+        &mut self,
+        owner: u32,
+        old: &[DecorationId],
+        new: Vec<(Range<usize>, DecorationOptions)>,
+    ) -> Vec<DecorationId> {
+        let new = new.into_iter().map(|(r, o)| (self.valid_range(r), o)).collect();
+        self.decorations.delta(owner, old, new)
+    }
+
+    pub fn add_decoration(&mut self, owner: u32, range: Range<usize>, options: DecorationOptions) -> DecorationId {
+        let range = self.valid_range(range);
+        self.decorations.add(owner, range, options)
+    }
+
+    pub fn remove_decoration(&mut self, id: DecorationId) -> bool {
+        self.decorations.remove(id)
+    }
+
+    /// Moves a decoration (`changeDecorations` → `changeDecoration`).
+    pub fn set_decoration_range(&mut self, id: DecorationId, range: Range<usize>) -> bool {
+        let range = self.valid_range(range);
+        self.decorations.set_range(id, range)
+    }
+
+    pub fn remove_decorations_of(&mut self, owner: u32) {
+        self.decorations.remove_owner(owner);
+    }
+
+    /// A decoration as VS Code reports it: through a line and column, so an end that an edit left between the
+    /// `\r` and `\n` of a line break is before the `\r`. The tree keeps the offset as it is, and later edits
+    /// move it from there.
+    fn reported(&self, mut d: Decoration) -> Decoration {
+        d.range = before_line_break(&self.tree, d.range.start)..before_line_break(&self.tree, d.range.end);
+        d
+    }
+
+    /// Reported, and sorted again: two offsets of one line break both became the one before it.
+    fn reported_all(&self, found: Vec<Decoration>) -> Vec<Decoration> {
+        let mut out: Vec<Decoration> = found.into_iter().map(|d| self.reported(d)).collect();
+        out.sort_by_key(|d| (d.range.start, d.range.end, d.id));
+        out
+    }
+
+    pub fn decoration(&self, id: DecorationId) -> Option<Decoration> {
+        self.decorations.get(id).map(|d| self.reported(d))
+    }
+
+    pub fn decoration_range(&self, id: DecorationId) -> Option<Range<usize>> {
+        self.decoration(id).map(|d| d.range)
+    }
+
+    /// The decorations touching `range` (see [`Decorations::in_range`]).
+    pub fn decorations_in_range(&self, range: Range<usize>, owner: u32) -> Vec<Decoration> {
+        self.reported_all(self.decorations.in_range(self.valid_range(range), owner))
+    }
+
+    /// The decorations touching lines `first..=last`, line breaks left out (`getLinesDecorations`).
+    pub fn line_decorations(&self, first: usize, last: usize, owner: u32) -> Vec<Decoration> {
+        let max = self.tree.line_count() - 1;
+        let (first, last) = (first.min(max), last.min(max));
+        self.reported_all(self.decorations.in_range(self.tree.line_start(first)..self.tree.line_range(last).end, owner))
+    }
+
+    pub fn all_decorations(&self, owner: u32) -> Vec<Decoration> {
+        self.reported_all(self.decorations.all(owner))
+    }
+
     /// Undo and redo put back exactly the text that was there: no line ending or `\r` handling.
     fn apply_recorded(&mut self, edits: Vec<Edit>) -> Vec<ContentChange> {
         let (ops, touching) = self.prepare(edits, false).expect("recorded changes fit the text");
@@ -428,12 +525,10 @@ impl<C: Clone> TextModel<C> {
             let old_text = self.tree.slice(op.range.clone());
             self.tree.delete(op.range.start, op.range.len());
             self.tree.insert(op.range.start, &op.text);
-            content.push(ContentChange {
-                range: op.range,
-                text: op.text,
-                old_text,
-                force_move_markers: op.force_move_markers,
-            });
+            let change =
+                ContentChange { range: op.range, text: op.text, old_text, force_move_markers: op.force_move_markers };
+            self.decorations.accept_change(&change);
+            content.push(change);
         }
         if !content.is_empty() {
             self.increase_version();
@@ -457,6 +552,15 @@ impl<C: Clone> TextModel<C> {
         }
         let (indices, changes) = changes.into_iter().unzip();
         Applied { changes, indices, content }
+    }
+}
+
+/// `offset`, or the `\r` before it if it is between a `\r` and its `\n`.
+fn before_line_break(tree: &PieceTree, offset: usize) -> usize {
+    if offset > 0 && tree.byte_at(offset) == Some(b'\n') && tree.byte_at(offset - 1) == Some(b'\r') {
+        offset - 1
+    } else {
+        offset
     }
 }
 
