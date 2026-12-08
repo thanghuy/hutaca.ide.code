@@ -226,7 +226,7 @@ Các mốc của giai đoạn 0 + 1:
 | M1 ✅ | Piece tree + bộ dựng (BOM, EOL, chuẩn hoá CRLF), tra dòng/cột ↔ offset | Qua test port từ `pieceTreeTextBuffer.test.ts` + fuzz đối chiếu với `String`: `crates/text` |
 | M2 ✅ | Edit stack: áp nhiều edit một lần, undo/redo theo nhóm | Qua test `editableTextModel*` / `textChange` (chạy chính test VS Code, ghi lại input) + chuỗi undo/redo ngẫu nhiên so với `TextModel` của VS Code: `TextModel` trong `crates/text` |
 | M3 ✅ | Cursor + selection + multi-cursor, thao tác từ, `language-configuration.json` (auto-close, onEnterRules, indent) | Qua test `cursor.test.ts` phần chọn lọc + 963 kịch bản (37 719 bước) chạy trên editor thật của VS Code, có cấu hình TypeScript và Python: `crates/text/src/cursor` |
-| M4 | Decoration trên interval tree (đi theo khi sửa) | Breakpoint / Problems của Hutaca dùng được |
+| M4 ✅ | Decoration trên interval tree (đi theo khi sửa) | 280 kịch bản (11 550 bước) khớp `TextModel` thật của VS Code: thêm/thay/xoá decoration, sửa nhiều chỗ, undo/redo, đổi EOL; Breakpoint và Problems của Hutaca đi theo code khi sửa: `crates/text/src/decorations.rs`, `crates/core/src/follow.rs` |
 | M5 | Diff (`defaultLinesDiffComputer`), tìm kiếm trong model | Format giữ breakpoint dùng diff mới |
 | M6 | Thay `String` trong `Document` của Hutaca bằng `crates/text` | Toàn bộ test hiện có vẫn xanh |
 

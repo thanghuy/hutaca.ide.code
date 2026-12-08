@@ -14,7 +14,8 @@ npm install
 node generate.mjs --vscode ../vscode
 ```
 
-Lệnh trên sinh ba file: `piece_tree.json` (M1), `text_model.json` (M2, từ `text-model.mjs`) và `cursor.json`
+Lệnh trên sinh bốn file: `piece_tree.json` (M1), `text_model.json` (M2, từ `text-model.mjs`), `decorations.json`
+(M4, từ `decorations.mjs`; chỉ sinh lại phần này: `node decorations.mjs --vscode ../vscode`) và `cursor.json`
 (M3, từ `cursor.mjs`, cùng bảng ngắt grapheme `crates/text/src/cursor/grapheme_table.rs`). Phần cursor chạy
 editor của VS Code trong Chromium headless: cần Playwright và Chromium (`npx playwright install chromium` nếu máy
 chưa có); chỉ sinh lại phần này: `node cursor.mjs --vscode ../vscode`. Rồi chạy
@@ -72,6 +73,25 @@ file fixture: chỗ nào đổi là chỗ VS Code đổi hành vi.
    `notIn` không có tác dụng, mọi ký tự đều là code.
 4. **Đối chiếu với chính văn bản**: selection nào nằm ngoài văn bản hay giữa cặp surrogate thì ghi vào
    `vscode_bugs`. Bản ghim hiện tại: không có.
+
+### Decoration (`decorations.mjs`, fixture `decorations.json`)
+
+1. **`TextModel` thật của VS Code** (`createTextModel` của bộ test), chạy trong Node như phần M2.
+2. **Ngẫu nhiên có seed**: 280 kịch bản × tối đa 50 bước: `deltaDecorations` (owner 0–2, lấy lại id cũ, id đã
+   mất, đủ bốn stickiness, `collapseOnReplaceEdit`), `changeDecoration`, `removeAllDecorationsWithOwnerId`,
+   `pushEditOperations` (nhiều chỗ, có `forceMoveMarkers`), đóng bước undo, undo, redo, `pushEOL`. Sau mỗi bước ghi
+   văn bản (khi đổi), mọi decoration (id, đầu, cuối), kết quả `getDecorationsInRange` và `getLinesDecorations`.
+   Id là bộ đếm của chính model: Rust phải cấp đúng các id đó.
+3. **Hai chỗ VS Code không biểu diễn được bằng UTF-8**:
+   - Một lần thay thế có thể để đầu decoration ở giữa cặp surrogate của văn bản mới (VS Code giữ offset UTF-16
+     trong đoạn bị thay). Rust làm tròn xuống, như `validatePosition` của VS Code, còn VS Code đi tiếp từ offset
+     lẻ. Kịch bản dừng trước bước có thể gây ra điều đó (kể cả undo đưa lại); edit sinh ra chỉ chèn emoji, không
+     thay đoạn khác bằng emoji. Bản ghim hiện tại: 77 kịch bản dừng sớm.
+   - Sau khi đổi EOL, VS Code giữ dòng/cột cũ của decoration (`_onAfterEOLChange`): một decoration nằm giữa
+     `\r` và `\n` hiện ở cuối dòng, nhưng offset lại trỏ qua `\n` và edit sau dời nó từ đó. Rust đặt nó ở chỗ VS
+     Code hiển thị; oracle dời decoration của VS Code về đó (`realigned` trong fixture, 9 lần).
+4. Offset giữa `\r` và `\n` (một edit có thể để lại) VS Code giữ nguyên trong cây nhưng trả về vị trí trước `\r`;
+   Rust cũng vậy.
 
 Code test của VS Code import `sinon` nhưng không gọi tới: bundle thay bằng module rỗng.
 

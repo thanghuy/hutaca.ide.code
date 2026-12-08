@@ -13,6 +13,7 @@ toml.workspace = true
 ignore.workspace = true
 regex.workspace = true
 similar.workspace = true
+hutaca-text.workspace = true
 
 [dev-dependencies]
 tempfile = "3"

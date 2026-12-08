@@ -1840,10 +1840,19 @@ impl HutacaApp {
         }
     }
 
-    /// Moves the file's breakpoints with the lines they were on, after an
-    /// edit in one place (typing, a line command).
-    pub fn shift_breakpoints(&mut self, path: &Path, old: &str) {
-        self.move_breakpoints(path, old, hutaca_core::text::shift_lines);
+    /// After an edit in the editor (typing, a line command, multi-cursor):
+    /// the file's breakpoints and problems follow the code, moved as VS Code
+    /// moves decorations.
+    pub fn follow_edit(&mut self, path: &Path, old: &str) {
+        self.move_breakpoints(path, old, hutaca_core::follow::follow_lines);
+        let Some(doc) = self.docs.iter().find(|d| d.path == path) else { return };
+        let new = &doc.text;
+        for list in self.build_problems.values_mut() {
+            hutaca_core::follow::follow_problems(list, path, old, new);
+        }
+        if let Some(list) = self.lsp_problems.get_mut(path) {
+            hutaca_core::follow::follow_problems(list, path, old, new);
+        }
     }
 
     /// Same, after changes all over the file (format, reload, replace all).
@@ -2141,7 +2150,7 @@ impl HutacaApp {
             a @ (Action::StepOver | Action::StepInto | Action::StepOut) => self.debug_step(&a),
             Action::Pause => self.debug_pause(),
             Action::ToggleBreakpoint(p, l) | Action::RemoveBreakpoint(p, l) => self.toggle_breakpoint(p, l),
-            Action::Edited(p, old) => self.shift_breakpoints(&p, &old),
+            Action::Edited(p, old) => self.follow_edit(&p, &old),
             Action::Find => self.open_find(),
             Action::FindNext => self.find_step(true),
             Action::FindPrevious => self.find_step(false),
@@ -2528,6 +2537,32 @@ mod tests {
         app.docs[0].text.insert_str(at, "// one\n// two\n");
         app.apply(Action::Edited(file.clone(), old));
         assert_eq!(app.breakpoint_lines().get(&file), Some(&vec![0, 5]));
+    }
+
+    #[test]
+    fn problems_follow_edits_until_reported_again() {
+        let mut app = app();
+        let file = example().join("backend/OneApi/Program.cs");
+        app.open_file(&file, None);
+        let problem = |line, column| Problem {
+            severity: hutaca_core::Severity::Error,
+            path: file.clone(),
+            line,
+            column,
+            code: "CS0103".into(),
+            message: "The name does not exist".into(),
+            source: "csharp".into(),
+        };
+        app.lsp_problems.insert(file.clone(), vec![problem(3, 2)]);
+        app.build_problems.insert("build".into(), vec![problem(0, 0)]);
+        let old = app.docs[0].text.clone();
+        let at = app.docs[0].text.find('\n').unwrap() + 1;
+        app.docs[0].text.insert_str(at, "// one\n// two\n");
+        app.apply(Action::Edited(file.clone(), old));
+        let lsp = &app.lsp_problems[&file][0];
+        assert_eq!((lsp.line, lsp.column), (5, 2));
+        let build = &app.build_problems["build"][0];
+        assert_eq!((build.line, build.column), (0, 0), "above the edit");
     }
 
     #[test]
