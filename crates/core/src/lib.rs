@@ -14,6 +14,7 @@ pub mod lang;
 pub mod ports;
 pub mod problems;
 pub mod search;
+pub mod testing;
 pub mod text;
 pub mod util;
 pub mod workspace;

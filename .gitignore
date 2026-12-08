@@ -1,3 +1,6 @@
 /target
 **/*.hutaca-tmp
 .DS_Store
+bin/
+obj/
+node_modules/
