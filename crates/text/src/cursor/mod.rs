@@ -5,15 +5,23 @@
 //! visible column it wants when moving up and down. Cursors are kept apart: after every command, cursors that
 //! touch or overlap are merged, as in VS Code. The first cursor is the primary one.
 //!
+//! Editing goes through the cursors too (`editing.rs`): typing with brackets and quotes closed automatically,
+//! Enter that indents, Tab and Shift+Tab, Backspace and Delete, deleting by words, paste and cut, undo and redo.
+//! Each edit is one command per cursor, made together as one undo step.
+//!
 //! Positions are bytes and lines from 0, as in the rest of the crate; there is no word wrap or folding (VS Code's
 //! view positions are its model positions). Results are checked against VS Code's own editor
 //! (`tests/cursor_fixtures.rs`).
 
 mod chars;
 mod columns;
+mod commands;
+mod editing;
 mod grapheme_table;
+mod language;
 mod moves;
 mod state;
+mod tracker;
 mod words;
 
 pub use chars::{
@@ -21,11 +29,17 @@ pub use chars::{
     next_grapheme_len, prev_grapheme_len,
 };
 pub use columns::{column_from_visible, next_render_tab_stop, prev_render_tab_stop, visible_column};
+pub use editing::{
+    AutoClosingEditStrategy, AutoClosingStrategy, AutoIndent, AutoSurround, EditOperationType, MultiCursorPaste,
+};
+pub use language::{BracketPair, Brackets, IndentAction, LanguageConfig, Pair};
 pub use state::{CursorState, Selection, SelectionStartKind, TextRange};
+pub use tracker::{Stickiness, Tracked};
 pub use words::WordNavigation;
 
 use crate::{Position, TextModel};
 use state::Lines;
+use tracker::AutoClosed;
 
 /// The editor options cursors depend on, with VS Code's defaults.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +52,17 @@ pub struct CursorConfig {
     pub merge_overlapping: bool,
     /// At most this many cursors (`multiCursorLimit`).
     pub cursor_limit: usize,
+    pub auto_closing_brackets: AutoClosingStrategy,
+    pub auto_closing_quotes: AutoClosingStrategy,
+    pub auto_closing_delete: AutoClosingEditStrategy,
+    pub auto_closing_overtype: AutoClosingEditStrategy,
+    pub auto_surround: AutoSurround,
+    pub auto_indent: AutoIndent,
+    /// Backspace in indentation goes back to the previous tab stop; Tab and Shift+Tab indent by tab stops.
+    pub use_tab_stops: bool,
+    /// Cut with an empty selection cuts the line (`emptySelectionClipboard`).
+    pub empty_selection_clipboard: bool,
+    pub multi_cursor_paste: MultiCursorPaste,
 }
 
 impl Default for CursorConfig {
@@ -49,6 +74,15 @@ impl Default for CursorConfig {
             word_separators: WordClassifier::default(),
             merge_overlapping: true,
             cursor_limit: 10_000,
+            auto_closing_brackets: AutoClosingStrategy::LanguageDefined,
+            auto_closing_quotes: AutoClosingStrategy::LanguageDefined,
+            auto_closing_delete: AutoClosingEditStrategy::Auto,
+            auto_closing_overtype: AutoClosingEditStrategy::Auto,
+            auto_surround: AutoSurround::LanguageDefined,
+            auto_indent: AutoIndent::Full,
+            use_tab_stops: true,
+            empty_selection_clipboard: true,
+            multi_cursor_paste: MultiCursorPaste::Spread,
         }
     }
 }
@@ -62,13 +96,28 @@ pub struct Editor {
     /// Never empty; the first is the primary cursor, the others in the order they were added.
     cursors: Vec<CursorState>,
     last_added: usize,
+    language: LanguageConfig,
+    prev_edit: EditOperationType,
+    auto_closed: Vec<AutoClosed>,
 }
 
 impl Editor {
     /// An editor on `model` with one cursor at the start.
     pub fn new(model: TextModel<Vec<Selection>>, config: CursorConfig) -> Self {
         let start = CursorState::from_selection(Selection::caret(Position::new(0, 0)));
-        Self { model, config, cursors: vec![start], last_added: 0 }
+        Self {
+            model,
+            config,
+            cursors: vec![start],
+            last_added: 0,
+            language: LanguageConfig::plain_text(),
+            prev_edit: EditOperationType::Other,
+            auto_closed: Vec::new(),
+        }
+    }
+
+    pub fn language(&self) -> &LanguageConfig {
+        &self.language
     }
 
     pub fn model(&self) -> &TextModel<Vec<Selection>> {
@@ -115,8 +164,13 @@ impl Editor {
     /// text, then overlapping cursors merged.
     pub fn set_states(&mut self, mut states: Vec<CursorState>) {
         states.truncate(self.config.cursor_limit.max(1));
-        let lines = self.lines();
-        let states: Vec<CursorState> = states.into_iter().map(|s| validate(&lines, s)).collect();
+        self.set_states_unchecked(states);
+        self.validate_auto_closed();
+    }
+
+    /// Replaces the cursors with valid states and merges them.
+    fn replace_states(&mut self, states: Vec<CursorState>) {
+        assert!(!states.is_empty(), "an editor has at least one cursor");
         // `CursorCollection._setSecondaryStates`: cursors are added at the end and removed from the end.
         let mut len = self.cursors.len();
         while len < states.len() {

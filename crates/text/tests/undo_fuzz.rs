@@ -65,7 +65,7 @@ fn undo_and_redo_give_back_every_text() {
                     let edits = random_edits(&mut rng, &before, 3);
                     cursor += 1;
                     let after_cursor = cursor;
-                    let got = m.push_edits(Some(cursor), edits, |_| Some(after_cursor)).unwrap();
+                    let (got, _) = m.push_edits(Some(cursor), edits, |_, _| Some(after_cursor)).unwrap();
                     assert_eq!(got, Some(after_cursor));
                     let after = m.text();
                     match past.last_mut() {

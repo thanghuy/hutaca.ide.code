@@ -8,11 +8,27 @@ use std::ops::Range;
 pub struct Edit {
     pub range: Range<usize>,
     pub text: String,
+    /// The edit inserts indentation the user did not type (Enter, Tab on a blank line): if the line is left
+    /// with only that whitespace, the next edit elsewhere removes it (`isAutoWhitespaceEdit`).
+    pub auto_whitespace: bool,
+    /// Tracked ranges that end or start exactly at the edit move with it whatever their stickiness
+    /// (`forceMoveMarkers`).
+    pub force_move_markers: bool,
 }
 
 impl Edit {
     pub fn new(range: Range<usize>, text: impl Into<String>) -> Self {
-        Self { range, text: text.into() }
+        Self { range, text: text.into(), auto_whitespace: false, force_move_markers: false }
+    }
+
+    pub fn with_auto_whitespace(mut self, on: bool) -> Self {
+        self.auto_whitespace = on;
+        self
+    }
+
+    pub fn with_force_move_markers(mut self, on: bool) -> Self {
+        self.force_move_markers = on;
+        self
     }
 
     pub fn insert(at: usize, text: impl Into<String>) -> Self {
@@ -65,6 +81,9 @@ impl TextChange {
 pub struct ContentChange {
     pub range: Range<usize>,
     pub text: String,
+    /// The text `range` held.
+    pub old_text: String,
+    pub force_move_markers: bool,
 }
 
 /// Why edits were refused. Nothing was changed.

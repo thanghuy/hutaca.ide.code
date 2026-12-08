@@ -133,7 +133,7 @@ fn undo_and_redo_match_vscode() {
             match str_of(&step["op"]) {
                 "push" => {
                     let edits = edits_of(&step["edits"], &model.text());
-                    model.push_edits(None, edits, |_| None).unwrap_or_else(|e| panic!("{what}: {e}"));
+                    model.push_edits(None, edits, |_, _| None).unwrap_or_else(|e| panic!("{what}: {e}"));
                 }
                 "stop" => model.push_stack_element(),
                 "reopen" => model.pop_stack_element(),

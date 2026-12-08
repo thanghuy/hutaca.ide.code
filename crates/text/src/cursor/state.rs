@@ -156,10 +156,13 @@ impl Lines<'_> {
         Position::new(line, self.max_column(line))
     }
 
-    /// The position in the text nearest to `p` (`TextModel.validatePosition`): lines and columns clamped, a
-    /// column inside a character moved to its start.
+    /// The position in the text nearest to `p` (`TextModel.validatePosition`): past the last line is the end of
+    /// the text, a column past the end of its line is the end of the line, one inside a character its start.
     pub fn validate(&self, p: Position) -> Position {
-        let line = p.line.min(self.count() - 1);
+        if p.line >= self.count() {
+            return self.last();
+        }
+        let line = p.line;
         let text = self.get(line);
         let mut column = p.column.min(text.len());
         while !text.is_char_boundary(column) {

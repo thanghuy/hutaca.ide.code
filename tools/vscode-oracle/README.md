@@ -14,7 +14,10 @@ npm install
 node generate.mjs --vscode ../vscode
 ```
 
-Lệnh trên sinh hai file: `piece_tree.json` (M1) và `text_model.json` (M2, từ `text-model.mjs`). Rồi chạy
+Lệnh trên sinh ba file: `piece_tree.json` (M1), `text_model.json` (M2, từ `text-model.mjs`) và `cursor.json`
+(M3, từ `cursor.mjs`, cùng bảng ngắt grapheme `crates/text/src/cursor/grapheme_table.rs`). Phần cursor chạy
+editor của VS Code trong Chromium headless: cần Playwright và Chromium (`npx playwright install chromium` nếu máy
+chưa có); chỉ sinh lại phần này: `node cursor.mjs --vscode ../vscode`. Rồi chạy
 `cargo test -p hutaca-text`. Khi đổi `VSCODE_COMMIT` (theo VS Code bản mới), sinh lại và xem diff của
 file fixture: chỗ nào đổi là chỗ VS Code đổi hành vi.
 
@@ -49,6 +52,22 @@ file fixture: chỗ nào đổi là chỗ VS Code đổi hành vi.
    EOL, `versionId`, `alternativeVersionId`, `canUndo`, `canRedo`.
 4. **Đối chiếu với chuỗi thuần** như M1: nhóm edit được tính lại trên chuỗi; mỗi bước undo được ghi văn bản trước
    và sau nên undo/redo nào cũng được kiểm. Bản ghim hiện tại: không có chỗ nào VS Code trả lời khác.
+
+### Cursor và lệnh soạn thảo (`cursor.mjs`, fixture `cursor.json`)
+
+1. **Editor thật của VS Code**: `TextModel`, `ViewModel` và `TestCodeEditor` mà bộ test cursor của VS Code dùng,
+   bundle cho trình duyệt (editor cần DOM) và chạy trong Chromium headless qua Playwright. `assert`, `util` của
+   Node lấy từ npm.
+2. **Ngẫu nhiên có seed**: 160 kịch bản × 40 lệnh di chuyển (mũi tên, Home/End, từ, click, Alt+click, thêm cursor
+   trên/dưới, chọn hết, chọn dòng; có ký tự rộng, tổ hợp dấu, emoji nhiều code point, tab) và 300 kịch bản × 40
+   bước soạn thảo xen di chuyển: gõ (có ngoặc, nháy, Enter, tab, emoji), Tab, Shift+Tab, Backspace, Delete, xoá
+   theo từ, dán (một dòng, nhiều dòng, mỗi cursor một đoạn), cắt, undo, redo. Tuỳ chọn editor phần lớn là mặc
+   định, đôi khi đổi một hai cái (`autoClosingBrackets`, `autoIndent`, `useTabStops`, ...). Sau mỗi bước ghi văn
+   bản (khi đổi) và mọi selection.
+3. **Ngôn ngữ**: plain text (ngoặc `()[]{}` tự đóng, cặp bao mặc định); `language-configuration.json` của từng
+   ngôn ngữ là bước sau.
+4. **Đối chiếu với chính văn bản**: selection nào nằm ngoài văn bản hay giữa cặp surrogate thì ghi vào
+   `vscode_bugs`. Bản ghim hiện tại: không có.
 
 Code test của VS Code import `sinon` nhưng không gọi tới: bundle thay bằng module rỗng.
 

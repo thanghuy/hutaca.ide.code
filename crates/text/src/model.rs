@@ -18,6 +18,8 @@ pub struct Applied {
     /// One change per edit, in the order of the edits (VS Code's inverse edit operations: `undo_edit` of each
     /// undoes it). When ranges touch, the order is by place in the text instead, because then it matters.
     pub changes: Vec<TextChange>,
+    /// For each of `changes`, the index of the edit it came from.
+    pub indices: Vec<usize>,
     /// What changed, from the end of the text to its start. Edits that changed nothing are not here.
     pub content: Vec<ContentChange>,
 }
@@ -52,6 +54,8 @@ struct Op {
     range: Range<usize>,
     text: String,
     index: usize,
+    auto_whitespace: bool,
+    force_move_markers: bool,
 }
 
 /// A text, its line ending, versions and undo history. `C` is the editor's cursor state, kept with each undo
@@ -65,6 +69,9 @@ pub struct TextModel<C = ()> {
     alternative_version_id: u64,
     past: Vec<Element<C>>,
     future: Vec<Element<C>>,
+    trim_auto_whitespace: bool,
+    /// Lines left holding only indentation the user did not type, from the last edits, last line first.
+    auto_whitespace_lines: Option<Vec<usize>>,
 }
 
 impl<C: Clone> TextModel<C> {
@@ -84,6 +91,8 @@ impl<C: Clone> TextModel<C> {
             alternative_version_id: 1,
             past: Vec::new(),
             future: Vec::new(),
+            trim_auto_whitespace: true,
+            auto_whitespace_lines: None,
         }
     }
 
@@ -109,6 +118,58 @@ impl<C: Clone> TextModel<C> {
 
     pub fn bom(&self) -> bool {
         self.bom
+    }
+
+    /// Remove indentation the user did not type once they edit elsewhere (`trimAutoWhitespace`, on by default).
+    pub fn set_trim_auto_whitespace(&mut self, on: bool) {
+        self.trim_auto_whitespace = on;
+    }
+
+    /// The lines the last edits left holding only automatic indentation, last line first.
+    pub fn auto_whitespace_lines(&self) -> Option<&[usize]> {
+        self.auto_whitespace_lines.as_deref()
+    }
+
+    /// The edits that remove automatic indentation before `edits` are pushed, and forgets the lines
+    /// (`TextModel._pushEditOperations`). `selections` are the cursors' line spans before the edits: when some
+    /// cursor has no edit on its lines (a formatter edits elsewhere), nothing is trimmed. A line is not trimmed
+    /// when an edit touches it, unless that edit only inserts a line break at its end or start.
+    pub fn take_trim_edits(&mut self, edits: &[Edit], selections: Option<&[(usize, usize)]>) -> Vec<Edit> {
+        if !self.trim_auto_whitespace {
+            return Vec::new();
+        }
+        let Some(lines) = self.auto_whitespace_lines.take() else { return Vec::new() };
+        let spans: Vec<(usize, usize, usize, usize)> = edits
+            .iter()
+            .map(|e| {
+                let (s, t) = (self.tree.position_at(e.range.start), self.tree.position_at(e.range.end));
+                (s.line, s.column, t.line, t.column)
+            })
+            .collect();
+        if let Some(selections) = selections {
+            let near =
+                selections.iter().all(|&(first, last)| spans.iter().any(|&(s, _, e, _)| s <= last && first <= e));
+            if !near {
+                return Vec::new();
+            }
+        }
+        let mut trims = Vec::new();
+        for line in lines {
+            let range = self.tree.line_range(line);
+            let max = range.len();
+            let allow = edits.iter().zip(&spans).all(|(edit, &(s, sc, e, ec))| {
+                if line < s || line > e {
+                    return true;
+                }
+                let empty = s == e && sc == ec;
+                (line == s && sc == max && empty && edit.text.starts_with('\n'))
+                    || (line == s && sc == 0 && empty && edit.text.ends_with('\n'))
+            });
+            if allow {
+                trims.push(Edit::delete(range));
+            }
+        }
+        trims
     }
 
     /// Goes up by one on every change of the text.
@@ -154,18 +215,19 @@ impl<C: Clone> TextModel<C> {
 
     /// Applies a group of edits (as [`apply_edits`](Self::apply_edits)) and records it for undo: it joins the
     /// open undo step, or starts one that remembers `before` as the cursor state to go back to. `after` gets
-    /// the changes and returns the cursor state after the edits, which redo will restore; it is also returned.
+    /// the text after the edits and what they did, and returns the cursor state after the edits, which redo
+    /// will restore; it is returned with what the edits did.
     pub fn push_edits(
         &mut self,
         before: Option<C>,
         edits: Vec<Edit>,
-        after: impl FnOnce(&[TextChange]) -> Option<C>,
-    ) -> Result<Option<C>, EditError> {
+        after: impl FnOnce(&PieceTree, &Applied) -> Option<C>,
+    ) -> Result<(Option<C>, Applied), EditError> {
         let (ops, touching) = self.prepare(edits, true)?;
         self.open_element(before);
         let applied = self.apply_ops(ops, touching);
-        let cursor = after(&applied.changes);
-        let mut changes = applied.changes;
+        let cursor = after(&self.tree, &applied);
+        let mut changes = applied.changes.clone();
         // Stable: changes at one offset keep the order they were made in.
         changes.sort_by_key(|c| c.old_offset);
         let (eol, version) = (self.eol, self.alternative_version_id);
@@ -176,7 +238,7 @@ impl<C: Clone> TextModel<C> {
         element.after_eol = eol;
         element.after_version = version;
         element.after_cursor = cursor.clone();
-        Ok(cursor)
+        Ok((cursor, applied))
     }
 
     /// Changes the line ending as one undo step of its own.
@@ -282,7 +344,7 @@ impl<C: Clone> TextModel<C> {
     fn prepare(&self, edits: Vec<Edit>, adjust_text: bool) -> Result<(Vec<Op>, bool), EditError> {
         let len = self.tree.len();
         let mut ops = Vec::with_capacity(edits.len());
-        for (index, Edit { range, mut text }) in edits.into_iter().enumerate() {
+        for (index, Edit { range, mut text, auto_whitespace, force_move_markers }) in edits.into_iter().enumerate() {
             if range.start > range.end || range.end > len {
                 return Err(EditError::OutOfBounds { range, len });
             }
@@ -297,7 +359,7 @@ impl<C: Clone> TextModel<C> {
                 }
                 text = normalize_inserted(text, self.eol);
             }
-            ops.push(Op { range, text, index });
+            ops.push(Op { range, text, index, auto_whitespace, force_move_markers });
         }
         ops.sort_by_key(|op| (op.range.end, op.range.start, op.index));
         let mut touching = false;
@@ -324,10 +386,35 @@ impl<C: Clone> TextModel<C> {
     fn apply_ops(&mut self, ops: Vec<Op>, touching: bool) -> Applied {
         let mut changes = Vec::with_capacity(ops.len());
         let mut delta = 0isize;
+        // `PieceTreeTextBuffer.applyEdits`: lines that may hold only automatic indentation afterwards, with
+        // what they held before.
+        let mut candidates: Vec<(usize, String)> = Vec::new();
         for op in &ops {
             let old = self.tree.slice(op.range.clone());
             let new_offset = op.range.start.checked_add_signed(delta).expect("edits in order");
             delta += op.text.len() as isize - old.len() as isize;
+            if self.trim_auto_whitespace && op.auto_whitespace && op.range.is_empty() {
+                let at = self.tree.position_at(op.range.start);
+                // The lines of the inserted text in the text after: the edits before it shifted it by the
+                // lines they added.
+                let line_delta: isize = changes
+                    .iter()
+                    .map(|(_, c): &(usize, TextChange)| lines_in(&c.new_text) as isize - lines_in(&c.old_text) as isize)
+                    .sum();
+                let first = at.line.checked_add_signed(line_delta).expect("lines in order");
+                for line in first..=first + lines_in(&op.text) {
+                    let old_content = if line == first {
+                        let current = self.tree.line(at.line);
+                        if current.contains(|c| c != ' ' && c != '\t') {
+                            continue;
+                        }
+                        current
+                    } else {
+                        String::new()
+                    };
+                    candidates.push((line, old_content));
+                }
+            }
             changes.push((op.index, TextChange::new(op.range.start, old, new_offset, op.text.clone())));
         }
         if !touching {
@@ -338,15 +425,51 @@ impl<C: Clone> TextModel<C> {
             if op.range.is_empty() && op.text.is_empty() {
                 continue;
             }
+            let old_text = self.tree.slice(op.range.clone());
             self.tree.delete(op.range.start, op.range.len());
             self.tree.insert(op.range.start, &op.text);
-            content.push(ContentChange { range: op.range, text: op.text });
+            content.push(ContentChange {
+                range: op.range,
+                text: op.text,
+                old_text,
+                force_move_markers: op.force_move_markers,
+            });
         }
         if !content.is_empty() {
             self.increase_version();
         }
-        Applied { changes: changes.into_iter().map(|(_, c)| c).collect(), content }
+        self.auto_whitespace_lines = None;
+        if !candidates.is_empty() {
+            // Stable, so the first candidate of a line wins.
+            candidates.sort_by_key(|c| std::cmp::Reverse(c.0));
+            let mut lines = Vec::new();
+            for (i, (line, old_content)) in candidates.iter().enumerate() {
+                if i > 0 && candidates[i - 1].0 == *line {
+                    continue;
+                }
+                let current = self.tree.line(*line);
+                if current.is_empty() || current == *old_content || current.contains(|c| c != ' ' && c != '\t') {
+                    continue;
+                }
+                lines.push(*line);
+            }
+            self.auto_whitespace_lines = Some(lines);
+        }
+        let (indices, changes) = changes.into_iter().unzip();
+        Applied { changes, indices, content }
     }
+}
+
+/// How many line breaks `text` holds (`\r\n` counts once).
+fn lines_in(text: &str) -> usize {
+    let b = text.as_bytes();
+    let mut n = 0;
+    for (i, &c) in b.iter().enumerate() {
+        if c == b'\n' || (c == b'\r' && b.get(i + 1) != Some(&b'\n')) {
+            n += 1;
+        }
+    }
+    n
 }
 
 /// Line breaks in inserted text become `eol`, unless the text has none or uses only `eol` (VS Code's

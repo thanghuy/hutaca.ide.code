@@ -106,7 +106,7 @@ fn bad_ranges_are_refused_and_change_nothing() {
     assert!(matches!(m.apply_edits(vec![backwards]), Err(EditError::OutOfBounds { .. })));
     assert_eq!(m.apply_edits(vec![Edit::insert(2, "x")]), Err(EditError::NotCharBoundary(2)));
     // A refused group does not start an undo step either.
-    assert!(m.push_edits(None, vec![Edit::insert(0, "x"), Edit::insert(9, "y")], |_| None).is_err());
+    assert!(m.push_edits(None, vec![Edit::insert(0, "x"), Edit::insert(9, "y")], |_, _| None).is_err());
     assert!(!m.can_undo());
     assert_eq!((m.text().as_str(), m.version_id()), ("aé", 1));
 }
@@ -117,10 +117,10 @@ fn bad_ranges_are_refused_and_change_nothing() {
 fn groups_join_the_open_step_until_it_is_closed() {
     let mut m: TextModel<&str> = TextModel::new("");
     for (i, c) in ["h", "i"].iter().enumerate() {
-        m.push_edits(Some("before typing"), vec![Edit::insert(i, *c)], |_| Some("after typing")).unwrap();
+        m.push_edits(Some("before typing"), vec![Edit::insert(i, *c)], |_, _| Some("after typing")).unwrap();
     }
     m.push_stack_element();
-    m.push_edits(Some("before paste"), vec![Edit::insert(2, " there")], |_| Some("after paste")).unwrap();
+    m.push_edits(Some("before paste"), vec![Edit::insert(2, " there")], |_, _| Some("after paste")).unwrap();
     assert_eq!(m.text(), "hi there");
 
     let undone = m.undo().unwrap();
@@ -142,9 +142,9 @@ fn the_changes_of_a_step_are_compressed() {
     // Typing a word, then deleting a letter of it, is one change in the step.
     let mut m = model("ab");
     for (i, c) in "xyz".chars().enumerate() {
-        m.push_edits(None, vec![Edit::insert(1 + i, c.to_string())], |_| None).unwrap();
+        m.push_edits(None, vec![Edit::insert(1 + i, c.to_string())], |_, _| None).unwrap();
     }
-    m.push_edits(None, vec![Edit::delete(2..3)], |_| None).unwrap();
+    m.push_edits(None, vec![Edit::delete(2..3)], |_, _| None).unwrap();
     assert_eq!(m.text(), "axzb");
     let undone = m.undo().unwrap();
     assert_eq!(undone.content.len(), 1, "{:?}", undone.content);
@@ -154,11 +154,11 @@ fn the_changes_of_a_step_are_compressed() {
 #[test]
 fn a_new_edit_after_undo_drops_the_redo_steps() {
     let mut m = model("a");
-    m.push_edits(None, vec![Edit::insert(1, "b")], |_| None).unwrap();
+    m.push_edits(None, vec![Edit::insert(1, "b")], |_, _| None).unwrap();
     m.undo();
     assert!(m.can_redo());
     m.pop_stack_element(); // nothing to reopen: the step was undone
-    m.push_edits(None, vec![Edit::insert(1, "c")], |_| None).unwrap();
+    m.push_edits(None, vec![Edit::insert(1, "c")], |_, _| None).unwrap();
     assert!(!m.can_redo());
     assert_eq!(m.text(), "ac");
     m.undo();
@@ -168,10 +168,10 @@ fn a_new_edit_after_undo_drops_the_redo_steps() {
 #[test]
 fn a_closed_step_can_be_reopened() {
     let mut m = model("");
-    m.push_edits(None, vec![Edit::insert(0, "a")], |_| None).unwrap();
+    m.push_edits(None, vec![Edit::insert(0, "a")], |_, _| None).unwrap();
     m.push_stack_element();
     m.pop_stack_element();
-    m.push_edits(None, vec![Edit::insert(1, "b")], |_| None).unwrap();
+    m.push_edits(None, vec![Edit::insert(1, "b")], |_, _| None).unwrap();
     m.undo();
     assert_eq!((m.text().as_str(), m.can_undo()), ("", false));
 }
@@ -179,10 +179,10 @@ fn a_closed_step_can_be_reopened() {
 #[test]
 fn changing_the_line_ending_is_a_step_of_its_own() {
     let mut m = model("a\nb");
-    m.push_edits(None, vec![Edit::insert(3, "\nc")], |_| None).unwrap();
+    m.push_edits(None, vec![Edit::insert(3, "\nc")], |_, _| None).unwrap();
     m.push_eol(Eol::CrLf);
     assert_eq!((m.text().as_str(), m.eol()), ("a\r\nb\r\nc", Eol::CrLf));
-    m.push_edits(None, vec![Edit::insert(0, "x\n")], |_| None).unwrap();
+    m.push_edits(None, vec![Edit::insert(0, "x\n")], |_, _| None).unwrap();
     assert_eq!(m.text(), "x\r\na\r\nb\r\nc", "inserted line breaks follow the model");
 
     m.undo();
@@ -204,7 +204,7 @@ fn undo_puts_back_exactly_what_was_there() {
     let mut b = hutaca_text::TextBufferBuilder::new();
     b.accept_chunk("a\r\nb\nc\rd");
     let mut m: TextModel = TextModel::from_built(b.finish(false, Eol::Lf));
-    m.push_edits(None, vec![Edit::delete(0..m.len())], |_| None).unwrap();
+    m.push_edits(None, vec![Edit::delete(0..m.len())], |_, _| None).unwrap();
     m.undo();
     assert_eq!(m.text(), "a\r\nb\nc\rd");
 }
@@ -212,9 +212,9 @@ fn undo_puts_back_exactly_what_was_there() {
 #[test]
 fn version_ids() {
     let mut m = model("a");
-    m.push_edits(None, vec![Edit::insert(1, "b")], |_| None).unwrap();
+    m.push_edits(None, vec![Edit::insert(1, "b")], |_, _| None).unwrap();
     m.push_stack_element();
-    m.push_edits(None, vec![Edit::insert(2, "c")], |_| None).unwrap();
+    m.push_edits(None, vec![Edit::insert(2, "c")], |_, _| None).unwrap();
     assert_eq!((m.version_id(), m.alternative_version_id()), (3, 3));
     m.undo();
     assert_eq!((m.version_id(), m.alternative_version_id()), (4, 2), "same text as version 2");

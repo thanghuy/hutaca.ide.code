@@ -258,6 +258,78 @@ function randomOptions(r) {
 	return { model: { tabSize, indentSize: tabSize, insertSpaces: r() < 0.6 }, editor: {} };
 }
 
+// Lines of code, for Enter after brackets and closing brackets that re-indent.
+const CODE = ['if (x) {', 'foo(a, [b]);', '}', '\t}', '    return {', '  ]', 'call(', ')', '{', 'x = "s";', "c = 'q'", '\\', ''];
+
+function randomEditText(r) {
+	if (r() < 0.6) {
+		return randomText(r);
+	}
+	const lines = [];
+	for (let n = 1 + Math.floor(r() * 6); n > 0; n--) {
+		lines.push(pick(r, INDENTS) + pick(r, CODE));
+	}
+	return lines.join(r() < 0.2 ? '\r\n' : '\n');
+}
+
+/** Editing options: mostly VS Code's defaults, sometimes another value of one or two of them. */
+function randomEditOptions(r) {
+	const o = randomOptions(r);
+	const choices = {
+		autoClosingBrackets: ['always', 'beforeWhitespace', 'never'],
+		autoClosingQuotes: ['always', 'beforeWhitespace', 'never'],
+		autoClosingDelete: ['always', 'never'],
+		autoClosingOvertype: ['always', 'never'],
+		autoSurround: ['quotes', 'brackets', 'never'],
+		autoIndent: ['none', 'keep', 'brackets', 'advanced'],
+		useTabStops: [false],
+		emptySelectionClipboard: [false],
+		multiCursorPaste: ['full'],
+	};
+	for (let k = r() < 0.6 ? 0 : 1 + Math.floor(r() * 2); k > 0; k--) {
+		const name = pick(r, Object.keys(choices));
+		o.editor[name] = pick(r, choices[name]);
+	}
+	if (r() < 0.1) {
+		o.model.trimAutoWhitespace = false;
+	}
+	return o;
+}
+
+const TYPED = ['a', 'x', 'Z', ' ', ' ', ' ', '\n', '\n', '\n', '(', ')', '[', ']', '{', '}', '"', "'", '`', '<', '>', '\t', '\\',
+	'é', '日', '😀', '.', ';', 'foo', 'a b', '()', '  '];
+const PASTED = ['x', 'foo bar', 'line\n', 'a\nb', 'a\nb\nc\n', '\t(x)', 'é\r\n', '', '{\n  y\n}', '  '];
+
+function randomEdit(r) {
+	const x = r();
+	if (x < 0.42) {
+		return ['Type', pick(r, TYPED)];
+	}
+	if (x < 0.5) {
+		return ['DeleteLeft'];
+	}
+	if (x < 0.55) {
+		return ['DeleteRight'];
+	}
+	if (x < 0.61) {
+		return [pick(r, ['Tab', 'Tab', 'Outdent'])];
+	}
+	if (x < 0.67) {
+		return [pick(r, ['DeleteWordLeft', 'DeleteWordRight', 'DeleteWordStartLeft', 'DeleteWordEndLeft', 'DeleteWordStartRight', 'DeleteWordEndRight'])];
+	}
+	if (x < 0.75) {
+		const multi = r() < 0.25 ? Array.from({ length: 1 + Math.floor(r() * 3) }, () => pick(r, PASTED)) : undefined;
+		return ['Paste', pick(r, PASTED), r() < 0.3, ...(multi ? [multi] : [])];
+	}
+	if (x < 0.8) {
+		return ['Cut'];
+	}
+	if (x < 0.9) {
+		return ['Undo'];
+	}
+	return ['Redo'];
+}
+
 /** Checks VS Code's selections against its own text: inside the text, never inside a surrogate pair. */
 function checkSelections(text, sel) {
 	const lines = text.split(/\r\n|\r|\n/);
@@ -329,6 +401,36 @@ export async function generateCursor({ vscode, commit, dir, out }) {
 			states.forEach((s, j) => {
 				current = s.text ?? current;
 				lines = current.split(/\r\n|\r|\n/);
+				const wrong = checkSelections(current, s.sel);
+				if (wrong.length) {
+					bugs.push({ where: `${scenario.name}, step ${j + 1}`, what: 'selection outside the text', vscode: wrong });
+				}
+			});
+			scenarios.push({ ...scenario, states });
+		}
+		const e = rng(5);
+		for (let i = 0; i < 300; i++) {
+			const text = randomEditText(e);
+			const { model, editor: editorOptions } = randomEditOptions(e);
+			let lines = text.split(/\r\n|\r|\n/);
+			const steps = [];
+			const closers = { '(': ')', '[': ']', '{': '}', '"': '"', "'": "'", '`': '`' };
+			for (let j = 0; j < 40; j++) {
+				const last = steps[steps.length - 1];
+				if (last && last[0] === 'Type' && last[1] in closers && e() < 0.6) {
+					// Right after an opening character: its closing one (typed over), Enter between them, a letter
+					// inside, or Backspace (which deletes both).
+					steps.push(pick(e, [['Type', closers[last[1]]], ['Type', closers[last[1]]], ['Type', '\n'], ['Type', 'x'], ['DeleteLeft']]));
+					continue;
+				}
+				// Moves are drawn on the text as it was: positions past its end are moved into the text.
+				steps.push(e() < 0.35 ? randomMove(e, lines) : randomEdit(e));
+			}
+			const scenario = { name: `edits ${i + 1}`, text, model, editor: editorOptions, steps };
+			const states = await editor.run(scenario);
+			let current = text;
+			states.forEach((s, j) => {
+				current = s.text ?? current;
 				const wrong = checkSelections(current, s.sel);
 				if (wrong.length) {
 					bugs.push({ where: `${scenario.name}, step ${j + 1}`, what: 'selection outside the text', vscode: wrong });
