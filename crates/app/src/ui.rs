@@ -716,10 +716,27 @@ impl HutacaApp {
                             ui.close();
                         }
                     });
-                    ui.add_space(6.0);
-                    self.run_pill(ui, &mut a);
-                    if self.debug.is_some() {
-                        self.debug_toolbar(ui, &mut a);
+                    // Run / Debug (and the debug toolbar) centred in the window, using
+                    // last frame's width; never over the logo and workspace menu.
+                    let width_id = egui::Id::unique("titlebar_center_width");
+                    let width = ui.ctx().data(|d| d.get_temp::<f32>(width_id)).unwrap_or(360.0);
+                    let row = ui.max_rect();
+                    let left = (row.center().x - width / 2.0).max(ui.cursor().min.x + 6.0);
+                    let rect = Rect::from_min_max(egui::pos2(left, row.top()), egui::pos2(row.right(), row.bottom()));
+                    let centre = ui.scope_builder(
+                        UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            self.run_pill(ui, &mut a);
+                            if self.debug.is_some() {
+                                self.debug_toolbar(ui, &mut a);
+                            }
+                        },
+                    );
+                    let used = centre.response.rect.width();
+                    if (used - width).abs() > 0.5 {
+                        ui.ctx().data_mut(|d| d.insert_temp(width_id, used));
+                        ui.ctx().request_repaint();
                     }
                 });
             });
