@@ -230,6 +230,66 @@ Các mốc của giai đoạn 0 + 1:
 | M5 ✅ | Diff (`defaultLinesDiffComputer`), tìm kiếm trong model | 58 fixture diff của chính VS Code và 518 cặp ngẫu nhiên khớp (thay đổi theo dòng, theo ký tự, khối di chuyển); 6000 truy vấn tìm kiếm khớp `TextModel` của VS Code; Format và nạp lại từ đĩa giữ breakpoint bằng diff mới: `crates/text/src/diff`, `crates/text/src/search.rs`, `follow::LineMap` |
 | M6 ✅ | Thay `String` trong `Document` của Hutaca bằng `crates/text` | Toàn bộ test hiện có vẫn xanh; editor tự vẽ thay `TextEdit` của egui, gõ/Enter/Tab/ngoặc/multi-cursor/undo đi qua `hutaca_text::Editor`: `crates/app/src/editor.rs` |
 
+### 6.2 Tiếp theo (chốt 2026-12): khung phải đủ như design, tô màu TextMate
+
+Hai hướng, làm xen kẽ theo thứ tự đề xuất M7 → M8 → M9 → M11 → M12 → M10 (M10 cần attach debugger, khó
+nhất, để cuối).
+
+**Hướng 1: khung phải (Ports, Test Explorer).** Thanh icon phải thêm hai nút theo design: Ports (quả địa cầu)
+và Test Explorer (bình thí nghiệm, có huy hiệu đỏ đếm test lỗi).
+
+- **Ports**: lấy từ chính log của tiến trình Hutaca chạy (Kestrel `Now listening on:`, Vite / Angular / Vue
+  `Local:`), rồi thử kết nối TCP để chắc cổng đang mở; bỏ khi tiến trình dừng. Chạy được trên cả 3 hệ điều
+  hành mà không cần quyền gì. Đọc cổng của sockets theo PID (`/proc`, `lsof`, `GetExtendedTcpTable`) để
+  sau, khi có tiến trình không in URL.
+- **Tìm test không cần build**: quét mã nguồn như VS Code C# Dev Kit / Vitest extension làm lúc chưa chạy.
+  C#: `[Fact]`, `[Theory]`, `[Test]`, `[TestCase]`, `[TestMethod]` trong class (namespace, class, method,
+  file:dòng) qua tokenizer có sẵn của `hutaca_core`; JS/TS: `describe` / `it` / `test` lồng nhau, `.skip`,
+  `.only`, `.each` (tên động hiện theo mẫu). Dự án test: `.csproj` có `Microsoft.NET.Test.Sdk`;
+  `package.json` có `vitest`, `jest` hoặc `karma` + `jasmine`.
+- **Chạy test, đọc kết quả có cấu trúc, không đoán từ chữ**: .NET `dotnet test --logger trx` (+ `--filter`
+  khi chạy một phần) → đọc file TRX (kết quả, thời gian, thông báo, stack → file:dòng); Vitest
+  `--reporter=json --outputFile`; Jest `--json --outputFile`. Karma/Jasmine không có reporter JSON sẵn:
+  chạy cả dự án, đọc `Executed N of M (K FAILED)` và các khối `FAILED` từ output.
+- **Gỡ lỗi test**: .NET đặt `VSTEST_HOST_DEBUG=1`, lấy PID của testhost từ output rồi cho netcoredbg attach
+  (làm luôn mục "Attach vào tiến trình đang chạy"); Vitest/Jest chạy dưới js-debug kiểu Node
+  (`--inspect-brk`, một luồng).
+
+**Hướng 2: tô màu TextMate, tăng dần theo dòng.** Thay bộ tô màu tự viết (`hutaca_core::highlight`, tô lại
+cả file sau mỗi lần sửa, file trên 2 MB thì tắt) bằng đúng cơ chế của VS Code. `highlight.rs` vẫn giữ cho
+tìm người gọi / định nghĩa và cho TOML (VS Code không có ngữ pháp TOML sẵn).
+
+- **Port `vscode-textmate` 9.4.1** (bản VS Code đang ghim dùng) thành `crates/text/src/textmate`: rule
+  (match, begin/end, begin/while, captures, `include` `$self` / `$base` / `#repo` / scope khác), injection,
+  ngôn ngữ nhúng (HTML trong Razor, CSS/JS trong HTML), state stack có so sánh bằng nhau, bộ chọn scope,
+  theme (khớp scope → màu, chữ nghiêng / đậm). Regex chạy bằng **Oniguruma** (crate `onig`, build sẵn mã C):
+  cùng engine với `vscode-oniguruma` 1.7.0 của VS Code; ngữ pháp TextMate dùng cú pháp riêng của Oniguruma
+  (`\G`, `\h`, `(?x)`, lookbehind dài) nên không dùng `fancy-regex` như `JsRegex`.
+- **Ngữ pháp** lấy từ `extensions/*/syntaxes` của VS Code: C#, Razor, TS/TSX, JS/JSX, HTML, CSS, SCSS,
+  JSON/JSONC, XML, Markdown, YAML, SQL; giữ giấy phép theo `cgmanifest.json` (MIT cả). Theme của Hutaca viết
+  lại theo dạng `tokenColors` của VS Code, giữ màu hiện tại.
+- **Tô tăng dần** theo `textModelTokens.ts`: lưu state cuối mỗi dòng; sửa dòng nào thì tô lại từ dòng đó và
+  dừng khi state cuối dòng trùng state cũ; ưu tiên vùng đang thấy, phần còn lại tô nền theo ngân sách thời
+  gian mỗi khung hình; một dòng quá dài (mặc định 20 000 ký tự) thì bỏ tô như VS Code. Không còn giới hạn
+  2 MB.
+
+| Mốc | Nội dung | Xong khi |
+|---|---|---|
+| M7 | Ports: URL từ log + kiểm tra TCP; tab Ports (địa chỉ, tiến trình, mở trình duyệt, copy), huy hiệu số cổng; báo trước khi chạy nếu cổng đã bị chiếm (cổng đọc từ `launchSettings.json`, `angular.json`, cấu hình Vite, `--port`); tuỳ chọn mở trình duyệt khi sẵn sàng | Test với log mẫu thật của `dotnet run`, `ng serve`, `vite`, `vue-cli`; test app: tiến trình giả in URL thì Ports có hàng, dừng thì mất; cổng bị chiếm thì có cảnh báo trước khi chạy |
+| M8 | Test Explorer phần tìm test: nhận dự án test, quét C# và JS/TS, cây dự án → file/class → test, lọc (tên, `@failed`, `@dotnet`, `@vitest`), cập nhật khi file đổi; nhấn vào test thì mở đúng dòng | Thêm vào `examples/onetech` một dự án xUnit, một file Vitest, một spec Jasmine; cây đúng tên và dòng; trên CI so tên với `dotnet test --list-tests` và `vitest list` |
+| M9 | Test Explorer phần chạy: chạy tất cả / test lỗi / một nhóm / một test; đọc TRX, JSON của Vitest/Jest, output Karma; thẻ chi tiết (thông báo, vị trí bấm được); ✓/✗ và nút chạy trong gutter ở dòng test; đếm ở status bar; lỗi build vào Problems | Parser qua file TRX/JSON ghi lại từ .NET 8/9, Vitest 2/3, Jest 29 (đạt, lỗi, bỏ qua, Theory nhiều dữ liệu, lỗi build); test app với tiến trình giả viết kết quả; trên CI chạy thật một dự án xUnit và một Vitest |
+| M10 | Gỡ lỗi test (.NET qua attach netcoredbg, Vitest/Jest qua js-debug Node) + attach vào tiến trình đang chạy | Trên CI có netcoredbg và js-debug: dừng ở breakpoint trong một test xUnit và một test Vitest, xem được biến |
+| M11 | `crates/text/src/textmate`: port vscode-textmate + Oniguruma + theme; ngữ pháp và theme Hutaca nhúng vào app | Khớp từng token (chữ, scope, màu `dark_plus`) với `extensions/vscode-colorize-tests/test/colorize-results` của chính VS Code cho mọi fixture thuộc các ngôn ngữ trên (khoảng 45 file); oracle `tools/vscode-oracle/textmate.mjs` chạy vscode-textmate thật trên file mẫu và văn bản ngẫu nhiên, Rust khớp scope và state cuối dòng |
+| M12 | Tô tăng dần trong editor (`textModelTokens.ts`), thay `tokenize` cả file; bỏ giới hạn 2 MB | Sau chuỗi sửa ngẫu nhiên (gõ, xoá, dán nhiều dòng, undo), token tăng dần bằng token tô lại từ đầu; sửa một dòng ở file 10 MB chỉ tô lại vài dòng (đếm số dòng được tô); test editor cũ vẫn xanh |
+
+Rủi ro riêng của đợt này:
+- Máy dựng hiện tại không có `dotnet`: file TRX mẫu và test chạy thật của .NET dựa vào CI (thêm
+  `actions/setup-dotnet`). Vitest và Jest chạy được ở đây qua npm.
+- `onig` cần trình biên dịch C khi build (Windows: MSVC đã có sẵn cho Rust). Nếu một ngữ pháp dùng tính năng
+  Oniguruma mà bản trong `onig` chưa có, ghim bản `onig_sys` khớp 6.9.8 như `vscode-oniguruma`.
+- Karma không cho kết quả có cấu trúc: kết quả theo từng test của Angular/Karma có thể thiếu chính xác; khi dự
+  án dùng builder Vitest mới của Angular thì đi đường Vitest.
+
 ## 7. Rủi ro
 
 1. Giao thức extension host là API nội bộ, đổi theo từng bản: cần đồng bộ upstream và test hợp đồng.
