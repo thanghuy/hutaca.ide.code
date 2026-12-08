@@ -92,6 +92,8 @@ window.runScenario = (scenario) => {
 		let text = model.getValue();
 		const states = [];
 		for (const step of scenario.steps) {
+			// As in a real editor once background tokenization is done: some checks wait for accurate tokens.
+			model.tokenization.forceTokenization(model.getLineCount());
 			run(editor, viewModel, inst, step);
 			const state = { sel: selections(editor) };
 			if (model.getValue() !== text) {
@@ -120,7 +122,7 @@ const noSinon = {
 };
 
 /** Starts Chromium with VS Code's editor loaded; `run(scenario)` returns the states after each step. */
-async function openEditor(vscode, dir) {
+export async function openEditor(vscode, dir) {
 	const outfile = join(dir, 'cursor-page.js');
 	await esbuild.build({
 		stdin: { contents: ENTRY, resolveDir: vscode, loader: 'ts' },
