@@ -22,7 +22,7 @@ mod editing;
 mod grapheme_table;
 mod indent;
 mod jsregex;
-mod language;
+pub(crate) mod language;
 mod moves;
 mod state;
 mod tracker;

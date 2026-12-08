@@ -93,6 +93,22 @@ file fixture: chỗ nào đổi là chỗ VS Code đổi hành vi.
 4. Offset giữa `\r` và `\n` (một edit có thể để lại) VS Code giữ nguyên trong cây nhưng trả về vị trí trước `\r`;
    Rust cũng vậy.
 
+### Diff (`diff.mjs`, fixture `diff.json`; `crates/text/tests/fixtures/diffing`)
+
+1. **Fixture của chính VS Code**: 58 thư mục chép nguyên từ `src/vs/editor/test/node/diffing/fixtures` (giấy
+   phép MIT): hai file và `advanced.expected.diff.json`, kết quả `DefaultLinesDiffComputer` với
+   `computeMoves`, không giới hạn thời gian, `ignoreTrimWhitespace` khi tên thư mục có `trimws`. Test Rust in
+   kết quả theo đúng định dạng của test VS Code (kể cả hậu tố `EOL`) rồi so.
+2. **Ngẫu nhiên có seed**: 518 cặp văn bản (vài trường hợp biên, 500 cặp nhỏ, 4 cặp trên 1700 dòng để chạy
+   Myers, một số dòng dài để lát cắt ký tự vượt 500). Văn bản thứ hai sinh từ thứ nhất: xoá, chèn, sửa ký tự,
+   đổi thụt lề, chuyển khối (có khi sửa một dòng trong khối). `ignoreTrimWhitespace` và `extendToSubwords` đổi
+   ngẫu nhiên.
+3. **VS Code không phải lúc nào cũng đúng**: ở 3 cặp, áp các inner change của VS Code lên văn bản đầu không ra
+   văn bản sau (heuristic gộp theo từ và gộp đoạn khớp ngắn nối hai thay đổi qua phần chữ khác nhau). Rust làm
+   y hệt; fixture ghi `rebuilds` và test chỉ đòi dựng lại đúng văn bản ở các cặp VS Code dựng lại đúng.
+4. Văn bản chỉ dùng ký tự BMP: diff ký tự của VS Code chạy trên đơn vị UTF-16 và có thể cắt đôi cặp surrogate,
+   còn API Rust trả cột byte (cột cắt giữa ký tự được làm tròn ra mép ký tự).
+
 Code test của VS Code import `sinon` nhưng không gọi tới: bundle thay bằng module rỗng.
 
 Offset và cột trong fixture theo kiểu VS Code: đơn vị UTF-16, dòng và cột đếm từ 1. Test Rust đổi sang byte

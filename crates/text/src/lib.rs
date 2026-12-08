@@ -8,6 +8,7 @@
 //!   numbers as VS Code does.
 //! - [`Decorations`] are ranges that follow the text as it is edited (breakpoints, problems, highlights),
 //!   kept in an interval tree.
+//! - [`diff`] is VS Code's diff: changed lines, the characters changed in them, and moved blocks.
 //! - [`Editor`] is a model with cursors: selections, multi-cursor, moving by characters, lines and words.
 //!
 //! Offsets and columns are UTF-8 bytes, lines and columns count from 0. A line ends at `\r\n`, `\r` or `\n`,
@@ -16,6 +17,7 @@
 mod builder;
 pub mod cursor;
 mod decorations;
+pub mod diff;
 mod edit;
 mod model;
 mod piece_tree;
