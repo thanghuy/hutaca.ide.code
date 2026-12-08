@@ -203,6 +203,8 @@ impl HutacaApp {
         }
         self.poll();
         self.shortcuts(&ctx);
+        // The background, seen in the gaps between the panels.
+        ui.painter().rect_filled(ui.max_rect(), 0.0, theme::BG_APP);
         self.titlebar(ui);
         self.status_bar(ui);
         self.activity_bar(ui);
@@ -399,12 +401,8 @@ impl HutacaApp {
         let mut a = Vec::new();
         Panel::top("titlebar")
             .exact_size(46.0)
-            .frame(
-                Frame::new()
-                    .fill(theme::BG_TITLE)
-                    .inner_margin(Margin::symmetric(12, 0))
-                    .stroke(Stroke::new(1.0, theme::BORDER)),
-            )
+            .show_separator_line(false)
+            .frame(Frame::new().fill(theme::BG_TITLE).inner_margin(Margin::symmetric(12, 0)))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
@@ -571,6 +569,7 @@ impl HutacaApp {
         Panel::left("activity")
             .exact_size(48.0)
             .resizable(false)
+            .show_separator_line(false)
             .frame(Frame::new().fill(theme::BG_ACTIVITY).inner_margin(Margin::symmetric(7, 8)))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
@@ -614,11 +613,10 @@ impl HutacaApp {
             .min_size(200.0)
             .max_size((width * 0.5).max(220.0))
             .resizable(true)
+            .show_separator_line(false)
             .frame(
-                Frame::new()
-                    .fill(theme::BG_PANEL)
-                    .inner_margin(Margin { left: 10, right: 10, top: 0, bottom: 8 })
-                    .stroke(Stroke::new(1.0, theme::BORDER)),
+                theme::card(theme::BG_PANEL, Margin { left: 0, right: theme::HALF_GAP, top: 0, bottom: theme::GAP })
+                    .inner_margin(Margin { left: 10, right: 10, top: 0, bottom: 8 }),
             )
             .show(ui, |ui| {
                 // The panel's title row, with its actions on the right.
@@ -676,12 +674,8 @@ impl HutacaApp {
         Panel::right("run-bar")
             .exact_size(48.0)
             .resizable(false)
-            .frame(
-                Frame::new()
-                    .fill(theme::BG_ACTIVITY)
-                    .inner_margin(Margin::symmetric(7, 8))
-                    .stroke(Stroke::new(1.0, theme::BORDER)),
-            )
+            .show_separator_line(false)
+            .frame(Frame::new().fill(theme::BG_ACTIVITY).inner_margin(Margin::symmetric(7, 8)))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 let items =
@@ -724,11 +718,10 @@ impl HutacaApp {
             .min_size(240.0)
             .max_size((width * 0.45).max(260.0))
             .resizable(true)
+            .show_separator_line(false)
             .frame(
-                Frame::new()
-                    .fill(theme::BG_PANEL)
-                    .inner_margin(Margin { left: 0, right: 0, top: 0, bottom: 8 })
-                    .stroke(Stroke::new(1.0, theme::BORDER)),
+                theme::card(theme::BG_PANEL, Margin { left: theme::HALF_GAP, right: 0, top: 0, bottom: theme::GAP })
+                    .inner_margin(Margin { left: 0, right: 0, top: 0, bottom: 8 }),
             )
             .show(ui, |ui| {
                 let title = match self.run_view {
@@ -1044,14 +1037,16 @@ impl HutacaApp {
                         });
                     }
                     ui.columns(2, |cols| {
-                        let run = egui::Button::new(RichText::new("▶  Run   Ctrl+F5").color(Color32::WHITE))
+                        let run = egui::Button::new(RichText::new("▶ Run  Ctrl+F5").color(Color32::WHITE))
+                            .wrap_mode(egui::TextWrapMode::Truncate)
                             .fill(theme::ACCENT)
                             .stroke(Stroke::NONE)
                             .min_size(vec2(cols[0].available_width(), 28.0));
                         if cols[0].add(run).clicked() {
                             a.push(Action::Run(i));
                         }
-                        let debug = egui::Button::new(RichText::new("Debug   F5").color(theme::TEXT_BRIGHT))
+                        let debug = egui::Button::new(RichText::new("Debug  F5").color(theme::TEXT_BRIGHT))
+                            .wrap_mode(egui::TextWrapMode::Truncate)
                             .fill(theme::BG_ACTIVE)
                             .stroke(Stroke::new(1.0, theme::BORDER_STRONG))
                             .min_size(vec2(cols[1].available_width(), 28.0));
@@ -1332,7 +1327,8 @@ impl HutacaApp {
         Panel::bottom("status")
             .exact_size(24.0)
             .resizable(false)
-            .frame(Frame::new().fill(bg).inner_margin(Margin::symmetric(8, 0)).stroke(Stroke::new(1.0, theme::BORDER)))
+            .show_separator_line(false)
+            .frame(Frame::new().fill(bg).inner_margin(Margin::symmetric(8, 0)))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
@@ -1436,11 +1432,13 @@ impl HutacaApp {
             .default_size((height * 0.32).clamp(140.0, 300.0))
             .min_size(90.0)
             .max_size((height * 0.75).max(120.0))
+            .show_separator_line(false)
             .frame(
-                Frame::new()
-                    .fill(theme::BG_EDITOR)
-                    .inner_margin(Margin { left: 12, right: 8, top: 0, bottom: 4 })
-                    .stroke(Stroke::new(1.0, theme::BORDER)),
+                theme::card(
+                    theme::BG_EDITOR,
+                    Margin { left: theme::HALF_GAP, right: theme::HALF_GAP, top: theme::HALF_GAP, bottom: theme::GAP },
+                )
+                .inner_margin(Margin { left: 12, right: 8, top: 0, bottom: 4 }),
             )
             .show(ui, |ui| {
                 // Keep the panel's size; with little output it would shrink to fit.
@@ -1658,8 +1656,11 @@ impl HutacaApp {
 
     fn central(&mut self, ui: &mut Ui) {
         let mut a = Vec::new();
+        let below = if self.panel_open { theme::HALF_GAP } else { theme::GAP };
+        let outer = Margin { left: theme::HALF_GAP, right: theme::HALF_GAP, top: 0, bottom: below };
         egui::CentralPanel::no_frame().show(ui, |ui| {
-            Frame::new().fill(theme::BG_EDITOR).show(ui, |ui| {
+            // A margin of 1 keeps the border and the rounded corners clear of the tabs and the code.
+            theme::card(theme::BG_EDITOR, outer).inner_margin(1).show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 if self.docs.is_empty() {
                     self.welcome(ui, &mut a);
@@ -1861,7 +1862,7 @@ impl HutacaApp {
     }
 
     fn tabs(&self, ui: &mut Ui, a: &mut Vec<Action>) {
-        let strip = Frame::new().fill(theme::BG_PANEL).show(ui, |ui| {
+        let strip = Frame::new().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ScrollArea::horizontal()
                 .id_salt("tabs")

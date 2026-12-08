@@ -4,6 +4,12 @@ use egui::{Color32, CornerRadius, FontFamily, FontId, Margin, Stroke, TextStyle,
 use hutaca_core::TokenKind;
 
 pub const BG_TITLE: Color32 = Color32::from_rgb(0x14, 0x15, 0x19);
+/// Behind the panels: shows in the gaps between them.
+pub const BG_APP: Color32 = BG_TITLE;
+/// Half the gap between two panels: each keeps this much of the background on a side that faces another.
+pub const HALF_GAP: i8 = 3;
+/// The gap above the status bar.
+pub const GAP: i8 = 6;
 pub const BG_ACTIVITY: Color32 = Color32::from_rgb(0x14, 0x15, 0x19);
 pub const BG_PANEL: Color32 = Color32::from_rgb(0x19, 0x1b, 0x20);
 pub const BG_EDITOR: Color32 = Color32::from_rgb(0x1c, 0x1e, 0x23);
@@ -33,6 +39,11 @@ pub const CODE_YELLOW: Color32 = Color32::from_rgb(0xdc, 0xdc, 0xaa);
 pub const PURPLE: Color32 = Color32::from_rgb(0xa9, 0x7b, 0xe0);
 pub const DEBUG_LINE: Color32 = Color32::from_rgba_premultiplied(0x4a, 0x3d, 0x10, 0xb0);
 pub const CURRENT_LINE: Color32 = Color32::from_rgba_premultiplied(0x23, 0x26, 0x2c, 0xff);
+
+/// A panel: a rounded card with a thin border, `outer` away from its neighbours.
+pub fn card(fill: Color32, outer: Margin) -> egui::Frame {
+    egui::Frame::new().fill(fill).corner_radius(8).stroke(Stroke::new(1.0, BORDER)).outer_margin(outer)
+}
 
 /// Type scale: body text, secondary text, section captions (upper case), code.
 pub const FS_UI: f32 = 13.0;
