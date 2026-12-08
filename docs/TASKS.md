@@ -11,7 +11,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Giao diện egui/eframe (vẽ bằng GPU, một luồng UI, công việc nặng chạy ở luồng nền rồi đánh thức UI)
 - [x] Font kèm theo: Inter + JetBrains Mono (đủ dấu tiếng Việt, ligature `=>`), giấy phép OFL
 - [x] Icon vẽ bằng code (không cần ảnh, không lỗi font)
-- [x] Nhớ trạng thái: workspace, tab đang mở, breakpoint, cấu hình đang chọn, ngôn ngữ
+- [x] Nhớ trạng thái: workspace, tab đang mở, breakpoint, cấu hình đang chọn
 - [x] Dòng lệnh: `hutaca [THƯ MỤC] [FILE[:DÒNG]]…`, `--version`, `--help`
 - [x] CI: fmt, clippy, test, build release trên Ubuntu, macOS, Windows — xanh cả ba
 - [~] Release theo tag `v*` (Linux, macOS x64/arm64, Windows) — workflow có sẵn, chưa tag lần nào
@@ -23,7 +23,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 
 ## 2. Giao diện (theo ảnh thiết kế)
 
-- [x] Thanh tiêu đề: logo, tên, menu workspace (đổi thư mục, đổi ngôn ngữ Việt/Anh)
+- [x] Thanh tiêu đề: logo, tên, menu workspace (đổi thư mục)
 - [x] Viên "▸ OneApi · .NET ⌄" chọn cấu hình + ▶ Run, ▷ Debug, ■ Stop
 - [x] Thanh debug khi đang dừng: Continue, Step over/into/out, Stop
 - [x] Thanh hoạt động: Explorer, Search, Run (thanh cam bên trái), Git
@@ -58,7 +58,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [ ] Tab trong ô Tìm nhảy sang ô Thay bằng
 - [x] Breakpoint tự dời khi thêm/xóa dòng phía trên (gửi lại cho debugger nếu đang debug)
 - [ ] Tô màu theo vùng nhìn thấy cho file rất lớn (hiện tô cả file, có cache theo revision)
-- [ ] Undo theo nhóm, đa con trỏ (chưa cần — AI sửa code)
+- [x] Undo theo nhóm, đa con trỏ (M6: qua `crates/text`)
 
 ## 4. Ctrl+F12: hàm nào gọi
 
@@ -85,7 +85,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Terminal thật (PTY, crate `hutaca-term`: portable-pty + vt100): nhiều tab, màu 16/256/truecolor, con trỏ theo chương trình, chọn chữ + copy/paste, cuộn lịch sử 10.000 dòng, Enter để mở lại shell đã thoát
 - [x] Bộ cài: Windows `.exe` (Inno Setup, icon trong exe, PATH, menu chuột phải) + zip portable, macOS `.dmg` universal (Hutaca.app, ký ad hoc), Linux `.deb` + `.tar.gz`; workflow Release build khi đẩy tag `v*`
 - [x] Giao diện làm lại: theme theo token (cỡ chữ 13/12/11, màu nhấn cam thay cho xanh mặc định của egui), thanh tiêu đề gọn, dropdown + menu riêng, tab editor, breadcrumb, thanh trạng thái, popup và toast
-- [ ] Mở trình duyệt khi dev server sẵn sàng (chỉ Run; Debug đã tự mở)
+- [x] Mở trình duyệt khi dev server sẵn sàng (chỉ Run; Debug đã tự mở): `[run] open_browser` trong `.hutaca/settings.toml`, bật ở tab Ports
 
 ## 6. Debug (DAP)
 
@@ -104,14 +104,30 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 
 ## 7. Ngôn ngữ và nền tảng
 
-- [x] Tiếng Việt và English, đổi ngay trong app, mặc định theo `LANG`
+- [x] Giao diện chỉ tiếng Anh (bỏ chuyển ngôn ngữ Việt/Anh; không hỗ trợ nhiều ngôn ngữ)
 - [x] Linux (X11 + Wayland): build, test, chạy và chụp màn hình
 - [x] macOS, Windows: build và toàn bộ test qua CI (CI đã bắt và sửa 2 lỗi riêng của Windows: README có CRLF, `cmd` báo thiếu chương trình bằng mã 1)
 - [ ] Chạy thử giao diện thật trên macOS và Windows (CI chỉ build và test, không mở cửa sổ)
 - [x] Script cài debugger: `scripts/install-debuggers.sh` (macOS/Linux), `.ps1` (Windows)
 - [ ] Gói cài: `.dmg` ký số, `.msi`, AppImage/Flatpak
 
-## 8. Kiểm tra
+## 8. Lõi editor (giai đoạn 1 của [PLAN-vscode-rust](PLAN-vscode-rust.md))
+
+- [x] M0: `tools/vscode-oracle` chạy mã nguồn VS Code (ghim `a0a27bd3`) để sinh đáp án; biến 74 test của `pieceTreeTextBuffer.test.ts` thành dữ liệu, thêm 36 kịch bản ngẫu nhiên có seed và 38 trường hợp dựng buffer; đối chiếu từng câu trả lời của VS Code với chính văn bản (tìm ra 2 lỗi của VS Code)
+- [x] M1: `crates/text`: piece table (buffer gốc chỉ đọc + buffer thêm vào), treap, `\r\n` không bao giờ bị tách giữa hai piece, gõ liên tiếp nối vào một piece; bộ dựng (BOM, EOL theo đa số, chuẩn hoá); dòng/cột ↔ offset theo byte UTF-8. Test: 664 trạng thái khớp VS Code, fuzz 150 seed × 200 thao tác so với `String`, 20 000 thao tác trên file 1 MB
+- [x] M2: `TextModel` trong `crates/text`: áp một nhóm edit một lần (sắp xếp, báo chồng lấn, cho phép chạm nhau, chuẩn hoá xuống dòng như VS Code), undo/redo theo bước (nhóm nối vào bước đang mở tới khi `push_stack_element`, gộp thay đổi như `compressConsecutiveTextChanges`), giữ trạng thái con trỏ của editor, `version_id` / `alternative_version_id`, đổi EOL là một bước undo. Test: 123 nhóm edit (43 từ test VS Code), 129 ca gộp, 40 chuỗi × 60 bước undo/redo khớp VS Code; fuzz 200 seed undo/redo và 2000 seed gộp so với chuỗi thuần
+- [x] M3: `crates/text/src/cursor`: cursor và selection (cột ảo khi lên/xuống, ký tự theo grapheme của VS Code, tab), multi-cursor (thêm, gộp, Alt+click, trên/dưới), di chuyển và xoá theo từ; gõ phím qua các lệnh của VS Code (Enter, tự đóng và gõ đè ngoặc/nháy, bao vùng chọn, ngoặc đóng tự lùi lề, Tab/Shift+Tab, Backspace theo tab stop, cắt/dán nhiều cursor, bỏ khoảng trắng tự thêm, bước undo theo kiểu gõ); `language-configuration.json` (đọc JSON có chú thích; regex JavaScript chạy bằng fancy-regex sau khi đổi nghĩa `\w`, `\s`, `\b`, `.`): onEnterRules, indentationRules (`autoIndent.ts`: thụt lề khi Enter, khi gõ ký tự đóng khối, khi Tab), cặp nhiều ký tự (`/**`, `${`, `f"`) đóng sau một bước undo, ngoặc nhiều ký tự trong cây ngoặc. Test: 37 719 bước (963 kịch bản, có TypeScript và Python) khớp editor thật của VS Code chạy trong Chromium, 25 test port/viết tay
+- [x] M4: `crates/text/src/decorations.rs`: decoration trên interval tree (treap theo điểm đầu, mỗi nút biết điểm cuối lớn nhất của cây con, dịch chuyển chờ đẩy xuống): một edit chỉ lấy ra các decoration nó chạm, dời theo stickiness (cả `collapseOnReplaceEdit`, `forceMoveMarkers`) rồi cắm lại, phần sau dịch một lần. `TextModel` giữ decoration qua edit, undo/redo, đổi EOL (giữ dòng/cột); `deltaDecorations` (id cũ được dùng lại như VS Code), truy vấn theo vùng/theo dòng, owner. Hutaca: Breakpoint và Problems (build, language server) của file đang sửa đi theo code (`crates/core/src/follow.rs`: edit tách thành các thay đổi nhỏ bằng diff theo dòng, nhiều cursor không kéo các dòng ở giữa). Test: 11 550 bước (280 kịch bản) khớp `TextModel` của VS Code, fuzz so cây với danh sách thường, test app
+- [x] M5: `crates/text/src/diff`: diff của VS Code (`defaultLinesDiffComputer`): căn dòng bằng quy hoạch động (Myers với file lớn) trên dòng đã bỏ khoảng trắng đầu/cuối, các heuristic dời và gộp thay đổi về ranh giới dòng/từ, diff ký tự trong từng khối, tìm khối dòng bị di chuyển; giữ đúng cả các chỗ lạ của VS Code (ở 3 cặp ngẫu nhiên, thay đổi của VS Code không dựng lại được văn bản: Rust y hệt). `crates/text/src/search.rs`: tìm chuỗi hoặc regex JavaScript (cờ `u`), phân biệt hoa thường, nguyên từ, nhóm, nhiều dòng, next/previous vòng lại, đường riêng của model cho chuỗi thường. Hutaca: Format và nạp lại từ đĩa đưa breakpoint và con trỏ theo code qua `follow::LineMap` (thay `text::map_lines` dùng `similar`). Test: 58 fixture của VS Code, 518 cặp ngẫu nhiên, 6000 truy vấn tìm kiếm khớp `TextModel` của VS Code, kiểm bằng đột biến
+- [x] M6: editor của Hutaca dùng `crates/text`: `Document` giữ `hutaca_text::Editor` (piece tree, cursor, undo của VS Code), mở file giữ nguyên kiểu xuống dòng và BOM; `set_text` (format, replace all, nạp lại) chỉ sửa phần khác nên là một bước undo và cursor đi theo code; lệnh theo dòng (`hutaca_core::edit`) chạy thành một bước undo. Editor tự vẽ thay `TextEdit` của egui: chỉ vẽ các dòng đang thấy, nhiều cursor (Ctrl+Alt+↑/↓, Alt+click, Esc), chọn bằng chuột (kéo, đúp chọn từ, ba lần chọn dòng), copy/cut cả dòng khi không chọn gì và dán lại phía trên, IME. `language-configuration.json` của C#, Razor, TS/JS, HTML, CSS/SCSS, JSON, XML, Markdown, YAML, SQL lấy từ VS Code (`crates/core/languages`). Test: test cũ của app vẫn xanh, thêm test gõ/undo/multi-cursor/copy-dán/`set_text` trên egui không cửa sổ
+- [x] M7: tab Ports ở khung phải (URL từ log, kiểm tra TCP, cổng bị chiếm, mở trình duyệt khi sẵn sàng)
+- [x] M8: Test Explorer, tìm test (xUnit/NUnit/MSTest, Vitest/Jest/Jasmine) không cần build
+- [x] M9: Test Explorer, chạy test và đọc kết quả (TRX, JSON Vitest/Jest, output Karma), gutter, status bar
+- [ ] M10: gỡ lỗi test và attach vào tiến trình đang chạy
+- [ ] M11: `crates/text/src/textmate`: port vscode-textmate + Oniguruma + theme, khớp colorize-results của VS Code
+- [ ] M12: tô màu tăng dần theo dòng trong editor, bỏ giới hạn 2 MB
+
+## 9. Kiểm tra
 
 - [x] Test đơn vị: rpc 5, core 48 (lệnh soạn thảo, thay thế, thao tác file, chọn công cụ format, ánh xạ dòng sau format, cấu hình chuẩn, bỏ dấu tiếng Việt, ví dụ settings trong README), runner 6 (cả Prettier và `dotnet format` thật, tự bỏ qua khi máy không có), lsp 5 (formatting với server giả), dap 3, term 8 (shell thật: lệnh, resize, Ctrl+C, scrollback, phím), app 30 (format giữ breakpoint, format khi lưu, bỏ kết quả cũ, tạo cấu hình, bảng lệnh; đồng bộ với đĩa, thay thế, Explorer tạo/đổi tên/xoá, tab, đi tới dòng, phím editor chạy qua egui thật; workspace mẫu `examples/onetech`: Ctrl+F12, F12, từ khoá, breakpoint đi theo dòng, tìm trong file, run + Problems theo cấu hình, Stop, chương trình thiếu, terminal, đóng tab chưa lưu)
 - [x] Test với language server thật (`crates/lsp/tests/real_servers.rs`, tự bỏ qua khi máy không có)

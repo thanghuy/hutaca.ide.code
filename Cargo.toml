@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/rpc", "crates/core", "crates/lsp", "crates/dap", "crates/runner", "crates/term", "crates/app"]
-default-members = ["crates/app", "crates/rpc", "crates/core", "crates/lsp", "crates/dap", "crates/runner", "crates/term"]
+members = ["crates/rpc", "crates/text", "crates/core", "crates/lsp", "crates/dap", "crates/runner", "crates/term", "crates/app"]
+default-members = ["crates/app", "crates/rpc", "crates/text", "crates/core", "crates/lsp", "crates/dap", "crates/runner", "crates/term"]
 
 [workspace.package]
 version = "0.1.2"
@@ -13,6 +13,7 @@ rust-version = "1.88"
 [workspace.dependencies]
 hutaca-rpc = { path = "crates/rpc" }
 hutaca-core = { path = "crates/core" }
+hutaca-text = { path = "crates/text" }
 hutaca-lsp = { path = "crates/lsp" }
 hutaca-dap = { path = "crates/dap" }
 hutaca-runner = { path = "crates/runner" }
@@ -24,7 +25,9 @@ url = "2"
 toml = "0.9"
 ignore = "0.4"
 regex = "1"
+fancy-regex = "0.21"
 similar = "2"
+roxmltree = "0.20"
 
 [profile.release]
 opt-level = 3

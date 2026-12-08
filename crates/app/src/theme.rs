@@ -4,6 +4,12 @@ use egui::{Color32, CornerRadius, FontFamily, FontId, Margin, Stroke, TextStyle,
 use hutaca_core::TokenKind;
 
 pub const BG_TITLE: Color32 = Color32::from_rgb(0x14, 0x15, 0x19);
+/// Behind the panels: shows in the gaps between them.
+pub const BG_APP: Color32 = BG_TITLE;
+/// Half the gap between two panels: each keeps this much of the background on a side that faces another.
+pub const HALF_GAP: i8 = 3;
+/// The gap above the status bar.
+pub const GAP: i8 = 6;
 pub const BG_ACTIVITY: Color32 = Color32::from_rgb(0x14, 0x15, 0x19);
 pub const BG_PANEL: Color32 = Color32::from_rgb(0x19, 0x1b, 0x20);
 pub const BG_EDITOR: Color32 = Color32::from_rgb(0x1c, 0x1e, 0x23);
@@ -13,10 +19,14 @@ pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(0x28, 0x2b, 0x32);
 pub const BG_HOVER: Color32 = Color32::from_rgb(0x26, 0x29, 0x30);
 /// Pressed, or the selected row.
 pub const BG_ACTIVE: Color32 = Color32::from_rgb(0x2e, 0x32, 0x3a);
+/// The selected row of the run panel: a warm tint of the accent.
+pub const BG_SELECTED: Color32 = Color32::from_rgb(0x3a, 0x2a, 0x22);
 pub const BG_INPUT: Color32 = Color32::from_rgb(0x12, 0x13, 0x17);
 pub const BORDER: Color32 = Color32::from_rgb(0x2a, 0x2d, 0x34);
 pub const BORDER_STRONG: Color32 = Color32::from_rgb(0x3a, 0x3e, 0x47);
 pub const TEXT: Color32 = Color32::from_rgb(0xd8, 0xdb, 0xe1);
+/// Names that stand out a little more than body text.
+pub const TEXT_BRIGHT: Color32 = Color32::from_rgb(0xee, 0xf0, 0xf3);
 pub const TEXT_WEAK: Color32 = Color32::from_rgb(0x93, 0x99, 0xa5);
 pub const TEXT_FAINT: Color32 = Color32::from_rgb(0x62, 0x68, 0x73);
 pub const ACCENT: Color32 = Color32::from_rgb(0xf0, 0x74, 0x2b);
@@ -24,9 +34,16 @@ pub const GREEN: Color32 = Color32::from_rgb(0x3f, 0xc1, 0x5c);
 pub const RED: Color32 = Color32::from_rgb(0xe5, 0x53, 0x4b);
 pub const YELLOW: Color32 = Color32::from_rgb(0xe2, 0xb3, 0x40);
 pub const BLUE: Color32 = Color32::from_rgb(0x61, 0xaf, 0xef);
+/// Commands in the run panel, like function names in code.
+pub const CODE_YELLOW: Color32 = Color32::from_rgb(0xdc, 0xdc, 0xaa);
 pub const PURPLE: Color32 = Color32::from_rgb(0xa9, 0x7b, 0xe0);
 pub const DEBUG_LINE: Color32 = Color32::from_rgba_premultiplied(0x4a, 0x3d, 0x10, 0xb0);
 pub const CURRENT_LINE: Color32 = Color32::from_rgba_premultiplied(0x23, 0x26, 0x2c, 0xff);
+
+/// A panel: a rounded card with a thin border, `outer` away from its neighbours.
+pub fn card(fill: Color32, outer: Margin) -> egui::Frame {
+    egui::Frame::new().fill(fill).corner_radius(8).stroke(Stroke::new(1.0, BORDER)).outer_margin(outer)
+}
 
 /// Type scale: body text, secondary text, section captions (upper case), code.
 pub const FS_UI: f32 = 13.0;
@@ -148,6 +165,8 @@ pub fn apply(ctx: &egui::Context) {
         egui::Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(130) };
     visuals.popup_shadow = egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(110) };
     visuals.hyperlink_color = BLUE;
+    // Every egui Button (dialogs, menus, text buttons) shows the pointing hand.
+    visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
     // Selections and focus in the accent, not egui's blue.
     visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(0xf0, 0x74, 0x2b, 0x55);
     visuals.selection.stroke = Stroke::new(1.0, ACCENT);

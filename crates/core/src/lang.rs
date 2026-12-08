@@ -77,6 +77,32 @@ impl Language {
         }
     }
 
+    /// VS Code's `language-configuration.json` for the language, if it has one (`languages/`).
+    pub fn configuration_json(self) -> Option<&'static str> {
+        Some(match self {
+            Self::CSharp => include_str!("../languages/csharp.json"),
+            Self::Razor => include_str!("../languages/razor.json"),
+            Self::TypeScript | Self::Tsx => include_str!("../languages/typescript.json"),
+            Self::JavaScript | Self::Jsx => include_str!("../languages/javascript.json"),
+            Self::Html => include_str!("../languages/html.json"),
+            Self::Css => include_str!("../languages/css.json"),
+            Self::Scss => include_str!("../languages/scss.json"),
+            Self::Json => include_str!("../languages/json.json"),
+            Self::Xml => include_str!("../languages/xml.json"),
+            Self::Markdown => include_str!("../languages/markdown.json"),
+            Self::Yaml => include_str!("../languages/yaml.json"),
+            Self::Sql => include_str!("../languages/sql.json"),
+            Self::Toml | Self::Plain => return None,
+        })
+    }
+
+    /// What the editor does with brackets, quotes, Enter and indentation in this language.
+    pub fn editor_config(self) -> hutaca_text::cursor::LanguageConfig {
+        self.configuration_json()
+            .and_then(|json| hutaca_text::cursor::LanguageConfig::from_json(json).ok())
+            .unwrap_or_else(hutaca_text::cursor::LanguageConfig::plain_text)
+    }
+
     /// The LSP `languageId`.
     pub fn lsp_id(self) -> &'static str {
         match self {
@@ -407,6 +433,19 @@ pub(crate) const TS_DEF_PREFIX: &[&str] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_language_configuration_reads() {
+        use Language::*;
+        for lang in [CSharp, Razor, TypeScript, Tsx, JavaScript, Jsx, Html, Css, Scss, Json, Xml, Markdown, Yaml, Sql] {
+            let json = lang.configuration_json().expect("a configuration");
+            if let Err(e) = hutaca_text::cursor::LanguageConfig::from_json(json) {
+                panic!("{lang:?}: {e}");
+            }
+        }
+        assert!(Language::Toml.configuration_json().is_none());
+        assert!(Language::CSharp.editor_config().is_open_bracket("{"));
+    }
 
     #[test]
     fn keyword_lists_are_sorted() {

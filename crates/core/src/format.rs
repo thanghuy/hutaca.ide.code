@@ -44,6 +44,14 @@ pub struct FormatSettings {
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub format: FormatSettings,
+    pub run: RunSettings,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RunSettings {
+    /// Open the page of a web app (Angular, React, Vue) in the browser once Run has it listening.
+    pub open_browser: bool,
 }
 
 /// `.hutaca/settings.toml`, or the defaults when there is none.
@@ -70,6 +78,7 @@ const SETTINGS_HEADER: &str = "\
 #   csharp: \"auto\" | \"csharpier\" | \"dotnet\" | \"lsp\" | \"off\"
 #   auto = Prettier for the web; for C#, CSharpier when the project uses it,
 #   else the language server, else `dotnet format`. All read .editorconfig.
+# [run] open_browser: open a web app's page once Run has it listening.
 
 ";
 
@@ -461,8 +470,12 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(root.join(".prettierrc.json")).unwrap()).unwrap();
         assert_eq!(rc["overrides"][0]["options"]["parser"], "angular");
         assert_eq!(load_settings(root).unwrap(), Settings::default(), "the written settings load");
-        save_settings(root, &Settings { format: FormatSettings { on_save: true, ..Default::default() } }).unwrap();
-        assert!(load_settings(root).unwrap().format.on_save);
+        let settings = Settings {
+            format: FormatSettings { on_save: true, ..Default::default() },
+            run: RunSettings { open_browser: true },
+        };
+        save_settings(root, &settings).unwrap();
+        assert_eq!(load_settings(root).unwrap(), settings);
     }
 
     #[test]

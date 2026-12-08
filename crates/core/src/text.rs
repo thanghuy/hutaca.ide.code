@@ -107,103 +107,6 @@ pub fn word_at(text: &str, offset: usize) -> Option<(String, std::ops::Range<usi
     Some((word.to_string(), start..end))
 }
 
-/// Where 0-based `lines` of `old` are in `new` after an edit, so breakpoints
-/// and problems follow the code. Lines before and after the changed region
-/// keep their place (shifted by the lines added or removed); a line inside a
-/// changed region stays at the region's start, and duplicates are merged.
-pub fn shift_lines(
-    old: &str,
-    new: &str,
-    lines: &std::collections::BTreeSet<usize>,
-) -> std::collections::BTreeSet<usize> {
-    if old == new || lines.is_empty() {
-        return lines.clone();
-    }
-    let a: Vec<&str> = old.split('\n').collect();
-    let b: Vec<&str> = new.split('\n').collect();
-    let prefix = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let max_suffix = a.len().min(b.len()) - prefix;
-    let suffix = a.iter().rev().zip(b.iter().rev()).take(max_suffix).take_while(|(x, y)| x == y).count();
-    let old_end = a.len() - suffix; // first unchanged line after the edit, in `old`
-    let new_end = b.len() - suffix;
-    lines
-        .iter()
-        .map(|&l| {
-            if l < prefix {
-                l
-            } else if l >= old_end {
-                l - old_end + new_end
-            } else if l == prefix && prefix < new_end {
-                // The edited line itself (typing inside it) keeps its breakpoint.
-                prefix
-            } else {
-                prefix.min(b.len().saturating_sub(1))
-            }
-        })
-        .collect()
-}
-
-/// Where 0-based `lines` of `old` are in `new` after a change that may touch
-/// lines all over the file (formatting, a file rewritten on disk), where
-/// [`shift_lines`] would pile them up. A line diff that ignores whitespace,
-/// so a re-indented line is still the same line; a line in a rewritten block
-/// keeps its offset in the block.
-pub fn map_lines(old: &str, new: &str, lines: &std::collections::BTreeSet<usize>) -> std::collections::BTreeSet<usize> {
-    if old == new || lines.is_empty() {
-        return lines.clone();
-    }
-    let mapper = LineMapper::new(old, new);
-    lines.iter().map(|&l| mapper.map(l)).collect()
-}
-
-/// The line diff behind [`map_lines`], to map several lines (breakpoints, the cursor) at once.
-pub struct LineMapper {
-    ops: Vec<(std::ops::Range<usize>, std::ops::Range<usize>)>,
-    /// Each line without whitespace, old and new.
-    old: Vec<String>,
-    new: Vec<String>,
-}
-
-impl LineMapper {
-    pub fn new(old: &str, new: &str) -> Self {
-        let key = |text: &str| -> Vec<String> {
-            text.split('\n').map(|l| l.chars().filter(|c| !c.is_whitespace()).collect()).collect()
-        };
-        let (a, b) = (key(old), key(new));
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
-        let ops = similar::capture_diff_slices_deadline(similar::Algorithm::Myers, &a, &b, Some(deadline))
-            .iter()
-            .map(|op| {
-                let (_, old_range, new_range) = op.as_tag_tuple();
-                (old_range, new_range)
-            })
-            .collect();
-        Self { ops, old: a, new: b }
-    }
-
-    pub fn map(&self, line: usize) -> usize {
-        let last = self.new.len().saturating_sub(1);
-        for (old, new) in &self.ops {
-            if !old.contains(&line) {
-                continue;
-            }
-            if old.len() == new.len() || new.is_empty() {
-                return (new.start + (line - old.start).min(new.len().saturating_sub(1))).min(last);
-            }
-            // A rewritten block (lines split or joined): the new line that
-            // starts most like this one, else the same offset in the block.
-            let key = &self.old[line];
-            let common = |n: &String| key.chars().zip(n.chars()).take_while(|(x, y)| x == y).count();
-            let best = new.clone().map(|j| (common(&self.new[j]), j)).max_by_key(|&(c, j)| (c, std::cmp::Reverse(j)));
-            return match best {
-                Some((c, j)) if c > 0 => j,
-                _ => (new.start + (line - old.start).min(new.len() - 1)).min(last),
-            };
-        }
-        line.min(last)
-    }
-}
-
 /// Every match of `query` in `text`, as char ranges, at most `limit`.
 /// Case-insensitive matching folds each char to its first lowercase char, so
 /// char positions stay the same as in `text`.
@@ -290,22 +193,6 @@ mod tests {
     }
 
     #[test]
-    fn breakpoints_follow_edits() {
-        let set = |v: &[usize]| v.iter().copied().collect::<std::collections::BTreeSet<_>>();
-        let old = "a\nb\nc\nd\n";
-        // Two lines inserted above line 2 (c).
-        assert_eq!(shift_lines(old, "a\nx\ny\nb\nc\nd\n", &set(&[0, 2, 3])), set(&[0, 4, 5]));
-        // Line b removed: c moves up, a breakpoint on b stays where b was.
-        assert_eq!(shift_lines(old, "a\nc\nd\n", &set(&[1, 2])), set(&[1]));
-        // Typing inside a line keeps it.
-        assert_eq!(shift_lines(old, "a\nbb\nc\nd\n", &set(&[1, 3])), set(&[1, 3]));
-        // Same text: unchanged.
-        assert_eq!(shift_lines(old, old, &set(&[2])), set(&[2]));
-        // Everything deleted: clamps to line 0.
-        assert_eq!(shift_lines(old, "", &set(&[3])), set(&[0]));
-    }
-
-    #[test]
     fn finds_in_text() {
         let text = "Đặt order\nORDER đặt order";
         assert_eq!(find_all(text, "order", true, 100), vec![4..9, 20..25]);
@@ -314,19 +201,6 @@ mod tests {
         assert_eq!(find_all(text, "order", false, 2).len(), 2);
         assert!(find_all(text, "", false, 100).is_empty());
         assert_eq!(find_all("aaaa", "aa", true, 100), vec![0..2, 2..4], "no overlaps");
-    }
-
-    #[test]
-    fn lines_follow_a_reformat() {
-        let set = |v: &[usize]| v.iter().copied().collect::<std::collections::BTreeSet<_>>();
-        let old = "class A {\nvoid B(){\nx=1;\n  y();\n}\n}\n";
-        // Re-indented, a line split in two, spaces added: each line is still found.
-        let new = "class A\n{\n    void B()\n    {\n        x = 1;\n        y();\n    }\n}\n";
-        assert_eq!(map_lines(old, new, &set(&[1, 2, 3, 5])), set(&[2, 4, 5, 7]));
-        assert_eq!(shift_lines(old, new, &set(&[2, 3])).len(), 1, "what map_lines fixes");
-        // A deleted line maps to where it was; past the end clamps.
-        assert_eq!(map_lines("a\nb\nc", "a\nc", &set(&[1, 2])), set(&[1]));
-        assert_eq!(LineMapper::new("a\nb\nc", "a").map(2), 0);
     }
 
     #[test]

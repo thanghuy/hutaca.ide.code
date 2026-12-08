@@ -1,0 +1,19 @@
+[32m08 12 2026 14:12:25.789:INFO [karma-server]: [39mKarma v6.4.4 server started at http://localhost:9876/
+[32m08 12 2026 14:12:25.790:INFO [launcher]: [39mLaunching browsers ChromeHeadlessNoSandbox with concurrency unlimited
+[32m08 12 2026 14:12:25.793:INFO [launcher]: [39mStarting browser ChromeHeadless
+[32m08 12 2026 14:12:27.490:INFO [Chrome Headless 158.0.0.0 (Linux 0.0.0)]: [39mConnected on socket LPJ-UHE1Qj2dkYkkAAAA with id 11207862
+Chrome Headless 158.0.0.0 (Linux 0.0.0): Executed 0 of 4[32m SUCCESS[39m (0 secs / 0 secs)
+[1A[2K[31mChrome Headless 158.0.0.0 (Linux 0.0.0) add nested throws FAILED[39m
+	Error: boom
+	    at UserContext.<anonymous> (src/math.spec.js:16:13)
+	    at <Jasmine>
+Chrome Headless 158.0.0.0 (Linux 0.0.0): Executed 1 of 4[31m (1 FAILED)[39m (0 secs / 0.001 secs)
+[1A[2K[31mChrome Headless 158.0.0.0 (Linux 0.0.0) add fails on purpose FAILED[39m
+	Expected 3 to be 4.
+	    at <Jasmine>
+	    at UserContext.<anonymous> (src/math.spec.js:9:23)
+	    at <Jasmine>
+Chrome Headless 158.0.0.0 (Linux 0.0.0): Executed 2 of 4[31m (2 FAILED)[39m (0 secs / 0.003 secs)
+[1A[2KChrome Headless 158.0.0.0 (Linux 0.0.0): Executed 3 of 4[31m (2 FAILED)[39m (skipped 1) (0 secs / 0.003 secs)
+[1A[2KChrome Headless 158.0.0.0 (Linux 0.0.0): Executed 3 of 4[31m (2 FAILED)[39m (skipped 1) (0.012 secs / 0.003 secs)
+[31mTOTAL: 2 FAILED, 1 SUCCESS[39m
