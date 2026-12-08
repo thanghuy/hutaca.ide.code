@@ -46,7 +46,14 @@ pub enum Icon {
 pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
     let c = rect.center();
     let s = rect.width().min(rect.height());
-    let stroke = Stroke::new((s / 11.0).max(1.4), color);
+    // Thin, even line icons; on a 24-unit grid this is a ~1.5 stroke.
+    let stroke = Stroke::new((s / 16.0).max(1.0), color);
+    // An open arrowhead (two strokes) whose point is `tip`, facing `dir`.
+    let head = |tip: Pos2, dir: Vec2| {
+        let d = dir.normalized() * s * 0.13;
+        let back = |a: f32| tip - egui::emath::Rot2::from_angle(a) * d;
+        painter.add(Shape::line(vec![back(0.75), tip, back(-0.75)], stroke));
+    };
     let tri = |w: f32, h: f32, cx: f32| {
         vec![pos2(cx - w / 2.0, c.y - h / 2.0), pos2(cx + w / 2.0, c.y), pos2(cx - w / 2.0, c.y + h / 2.0)]
     };
@@ -187,29 +194,15 @@ pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
                 .collect();
             let end = *pts.last().unwrap();
             painter.add(Shape::line(pts, stroke));
-            painter.add(Shape::convex_polygon(
-                vec![
-                    end + vec2(-s * 0.12, -s * 0.02),
-                    end + vec2(s * 0.08, -s * 0.02),
-                    end + vec2(-s * 0.02, s * 0.12),
-                ],
-                color,
-                Stroke::NONE,
-            ));
-            painter.circle_filled(pos2(c.x, c.y + s * 0.28), s * 0.06, color);
+            head(end, vec2(0.0, 1.0));
+            painter.circle_stroke(pos2(c.x, c.y + s * 0.28), s * 0.05, stroke);
         }
         Icon::StepInto | Icon::StepOut => {
             let down = icon == Icon::StepInto;
             let (top, bottom) = (c.y - s * 0.3, c.y + s * 0.08);
             painter.line_segment([pos2(c.x, top), pos2(c.x, bottom)], stroke);
-            let (tip, base) =
-                if down { (bottom + s * 0.04, bottom - s * 0.12) } else { (top - s * 0.04, top + s * 0.12) };
-            painter.add(Shape::convex_polygon(
-                vec![pos2(c.x - s * 0.12, base), pos2(c.x + s * 0.12, base), pos2(c.x, tip)],
-                color,
-                Stroke::NONE,
-            ));
-            painter.circle_filled(pos2(c.x, c.y + s * 0.3), s * 0.06, color);
+            if down { head(pos2(c.x, bottom), vec2(0.0, 1.0)) } else { head(pos2(c.x, top), vec2(0.0, -1.0)) }
+            painter.circle_stroke(pos2(c.x, c.y + s * 0.3), s * 0.05, stroke);
         }
         Icon::Clear => {
             // A circle with a slash: "clear".
@@ -240,11 +233,8 @@ pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
                 .collect();
             let end = *pts.last().unwrap();
             painter.add(Shape::line(pts, stroke));
-            painter.add(Shape::convex_polygon(
-                vec![end + vec2(-s * 0.1, -s * 0.08), end + vec2(s * 0.12, -s * 0.06), end + vec2(0.0, s * 0.12)],
-                color,
-                Stroke::NONE,
-            ));
+            let t = 4.9_f32;
+            head(end, vec2(-t.sin(), t.cos()));
         }
         Icon::Chevron => {
             painter.add(Shape::line(
