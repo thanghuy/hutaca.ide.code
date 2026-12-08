@@ -7,7 +7,9 @@
 //!
 //! Editing goes through the cursors too (`editing.rs`): typing with brackets and quotes closed automatically,
 //! Enter that indents, Tab and Shift+Tab, Backspace and Delete, deleting by words, paste and cut, undo and redo.
-//! Each edit is one command per cursor, made together as one undo step.
+//! Each edit is one command per cursor, made together as one undo step. What brackets, pairs, Enter and
+//! indentation do depends on the language (`language.rs`, read from a `language-configuration.json`, and
+//! `indent.rs`); without one, the editor uses VS Code's configuration for plain text.
 //!
 //! Positions are bytes and lines from 0, as in the rest of the crate; there is no word wrap or folding (VS Code's
 //! view positions are its model positions). Results are checked against VS Code's own editor

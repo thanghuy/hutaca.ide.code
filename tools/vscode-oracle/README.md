@@ -64,8 +64,12 @@ file fixture: chỗ nào đổi là chỗ VS Code đổi hành vi.
    theo từ, dán (một dòng, nhiều dòng, mỗi cursor một đoạn), cắt, undo, redo. Tuỳ chọn editor phần lớn là mặc
    định, đôi khi đổi một hai cái (`autoClosingBrackets`, `autoIndent`, `useTabStops`, ...). Sau mỗi bước ghi văn
    bản (khi đổi) và mọi selection.
-3. **Ngôn ngữ**: plain text (ngoặc `()[]{}` tự đóng, cặp bao mặc định); `language-configuration.json` của từng
-   ngôn ngữ là bước sau.
+3. **Ngôn ngữ**: plain text (ngoặc `()[]{}` tự đóng, cặp bao mặc định) cho hai nhóm trên; thêm 320 kịch bản
+   TypeScript và 160 Python × 40 bước, cùng 23 kịch bản viết tay, với chính `language-configuration.json` mà VS
+   Code kèm theo (`extensions/typescript-basics`, `extensions/python`). Trang đăng ký ngôn ngữ và cấu hình vào
+   editor (đổi regex như `extractValidConfig`); cấu hình được nhúng nguyên vào `cursor.json` (mục `languages`)
+   để test Rust đọc bằng `LanguageConfig::from_json`. Chưa có tokenizer (TextMate), như trong test của VS Code:
+   `notIn` không có tác dụng, mọi ký tự đều là code.
 4. **Đối chiếu với chính văn bản**: selection nào nằm ngoài văn bản hay giữa cặp surrogate thì ghi vào
    `vscode_bugs`. Bản ghim hiện tại: không có.
 

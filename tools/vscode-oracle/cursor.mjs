@@ -29,6 +29,40 @@ import { CursorChangeReason } from './src/vs/editor/common/cursorEvents.ts';
 import { Position } from './src/vs/editor/common/core/position.ts';
 import { Selection } from './src/vs/editor/common/core/selection.ts';
 import * as words from './src/vs/editor/contrib/wordOperations/browser/wordOperations.ts';
+import { ILanguageService } from './src/vs/editor/common/languages/language.ts';
+import { IndentAction } from './src/vs/editor/common/languages/languageConfiguration.ts';
+import { ILanguageConfigurationService } from './src/vs/editor/common/languages/languageConfigurationRegistry.ts';
+
+/** A language-configuration.json made what the extension point registers (\`extractValidConfig\`). */
+function toLanguageConfiguration(json) {
+	const regex = (v) => typeof v === 'string' ? new RegExp(v, '') : new RegExp(v.pattern, v.flags);
+	const pairs = (list) => list.map((p) => Array.isArray(p) ? { open: p[0], close: p[1] } : { open: p.open, close: p.close, notIn: p.notIn, beforeText: p.beforeText && regex(p.beforeText) });
+	const indent = { none: IndentAction.None, indent: IndentAction.Indent, indentOutdent: IndentAction.IndentOutdent, outdent: IndentAction.Outdent };
+	const conf = {
+		comments: json.comments,
+		brackets: json.brackets,
+		autoClosingPairs: json.autoClosingPairs && pairs(json.autoClosingPairs),
+		surroundingPairs: json.surroundingPairs && pairs(json.surroundingPairs),
+		colorizedBracketPairs: json.colorizedBracketPairs,
+		autoCloseBefore: json.autoCloseBefore,
+		onEnterRules: json.onEnterRules && json.onEnterRules.map((r) => {
+			const action = { indentAction: indent[r.action.indent] };
+			if (r.action.appendText) { action.appendText = r.action.appendText; }
+			if (r.action.removeText) { action.removeText = r.action.removeText; }
+			const rule = { beforeText: regex(r.beforeText), action };
+			if (r.afterText) { rule.afterText = regex(r.afterText); }
+			if (r.previousLineText) { rule.previousLineText = regex(r.previousLineText); }
+			return rule;
+		}),
+	};
+	const ir = json.indentationRules;
+	if (ir) {
+		conf.indentationRules = { increaseIndentPattern: regex(ir.increaseIndentPattern), decreaseIndentPattern: regex(ir.decreaseIndentPattern) };
+		if (ir.indentNextLinePattern) { conf.indentationRules.indentNextLinePattern = regex(ir.indentNextLinePattern); }
+		if (ir.unIndentedLinePattern) { conf.indentationRules.unIndentedLinePattern = regex(ir.unIndentedLinePattern); }
+	}
+	return conf;
+}
 
 const wordCommands = {
 	CursorWordLeft: new words.CursorWordLeft(), CursorWordLeftSelect: new words.CursorWordLeftSelect(),
@@ -85,7 +119,13 @@ window.runScenario = (scenario) => {
 	const disposables = new DisposableStore();
 	try {
 		const inst = createCodeEditorServices(disposables);
-		const model = disposables.add(instantiateTextModel(inst, scenario.text, null, scenario.model));
+		let languageId = null;
+		if (scenario.language) {
+			languageId = scenario.language;
+			disposables.add(inst.get(ILanguageService).registerLanguage({ id: languageId }));
+			disposables.add(inst.get(ILanguageConfigurationService).register(languageId, toLanguageConfiguration(scenario.languageConfiguration)));
+		}
+		const model = disposables.add(instantiateTextModel(inst, scenario.text, languageId, scenario.model));
 		const editor = disposables.add(instantiateTestCodeEditor(inst, model, scenario.editor));
 		const viewModel = editor.getViewModel();
 		viewModel.setHasFocus(true);
@@ -300,10 +340,10 @@ const TYPED = ['a', 'x', 'Z', ' ', ' ', ' ', '\n', '\n', '\n', '(', ')', '[', ']
 	'é', '日', '😀', '.', ';', 'foo', 'a b', '()', '  '];
 const PASTED = ['x', 'foo bar', 'line\n', 'a\nb', 'a\nb\nc\n', '\t(x)', 'é\r\n', '', '{\n  y\n}', '  '];
 
-function randomEdit(r) {
+function randomEdit(r, typed = TYPED) {
 	const x = r();
 	if (x < 0.42) {
-		return ['Type', pick(r, TYPED)];
+		return ['Type', pick(r, typed)];
 	}
 	if (x < 0.5) {
 		return ['DeleteLeft'];
@@ -328,6 +368,106 @@ function randomEdit(r) {
 		return ['Undo'];
 	}
 	return ['Redo'];
+}
+
+// Languages with their own configuration, from VS Code's extensions: lines of their code and what is typed.
+const LANGUAGES = {
+	typescript: {
+		file: 'extensions/typescript-basics/language-configuration.json',
+		lines: ['function f(a, b) {', 'if (x)', 'if (x) {', '} else {', 'else', 'return a;', '}', '});', ']', ')', '/**', ' * Doc.',
+			' */', '/** One line. */', '// comment', '// x', 'switch (k) {', 'case 1:', 'default:', 'break;', 'const s = `${a}`;', 'foo(',
+			'bar(1,', '[1, 2,', 'while (i < n)', 'x => {', 'let y = <T>z;', 'for (;;)', 'i++;', '*', ''],
+		typed: ['\n', '\n', '\n', '\n', '\n', '\n', '}', '}', ')', ']', '{', '(', '[', '*', '/', '/**', '/*', ' ', ' ', 'x', 'case 2:',
+			'if (a)', 'else', 'return', ':', '$', '{', '`', '"', "'", '<', '>', '\t', ';', ' * ', '// '],
+	},
+	python: {
+		file: 'extensions/python/language-configuration.json',
+		lines: ['def f(x):', 'class A(B):', 'if x:', 'elif y:', 'else:', 'return x', 'pass', 'for i in range(3):', 'while True:',
+			's = f"x{y}"', "t = r'a'", '# comment', '"""Doc."""', 'try:', 'except E:', 'with open(p) as f:', 'x = [1,', ''],
+		typed: ['\n', '\n', '\n', '\n', '\n', '\n', ':', 'f"', "r'", 'b"', '"', "'", '"""', '(', ')', '[', ']', '{', '}', 'x', ' ',
+			'def g():', 'if a:', 'return', '\t', '#', 'u'],
+	},
+};
+
+// Scenarios written by hand, for what random ones seldom reach: a block opened on the line after \`if (x)\`, the
+// Enter rules of doc comments, \`case\`, single-line \`if\`, \`\${\` closed after an undo stop, a surround pair
+// with nothing after the selection, Tab over a doc comment.
+const FIXED = [
+	['typescript', 'if (x)', [['CursorEnd'], ['Type', '\n'], ['Type', '{'], ['Type', '\n'], ['Type', 'y;'], ['Type', '\n'], ['Type', '}']]],
+	['typescript', '\tif (x)\n', [['CursorDown'], ['Type', '\t\t'], ['Type', '{'], ['Undo'], ['Undo'], ['Redo']]],
+	['typescript', 'const f = () =>', [['CursorEnd'], ['Type', '\n'], ['Type', '{'], ['Type', '\n'], ['Type', '}']]],
+	['typescript', '  while (i < n)', [['CursorEnd'], ['Type', '\n'], ['Type', '('], ['Type', '\n'], ['Type', ')']]],
+	['typescript', '', [['Type', '/**'], ['Type', '\n'], ['Type', 'Doc.'], ['Type', '\n'], ['Type', '\n'], ['CursorEnd'], ['Type', '\n'], ['Type', 'x']]],
+	['typescript', '\t/**\n\t * a', [['CursorBottom'], ['Type', '\n'], ['Type', 'b'], ['Type', '\n'], ['Type', '/'], ['Type', '\n']]],
+	['typescript', '    /** a */', [['CursorEnd'], ['Type', '\n'], ['Type', 'x']]],
+	['typescript', 'switch (k) {', [['CursorEnd'], ['Type', '\n'], ['Type', 'case 1:'], ['Type', '\n'], ['Type', 'break;'], ['Type', '\n'], ['Type', 'default:'], ['Type', '\n'], ['Type', '}']]],
+	['typescript', 'if (a)\n\tfoo();', [['CursorBottom'], ['Type', '\n'], ['Type', 'bar();']]],
+	['typescript', 'else\n    x++;', [['CursorBottom'], ['Type', '\n'], ['Type', '\n']]],
+	['typescript', '    foo();    bar();', [['MoveTo', 1, 11], ['Type', '\n'], ['Undo'], ['MoveTo', 1, 13], ['Type', '\n']]],
+	['typescript', 'foo({', [['CursorEnd'], ['Type', '\n'], ['Type', 'a'], ['Type', '\n'], ['Type', '}'], ['Type', ')']]],
+	['typescript', '// note here', [['CursorEnd'], ['Type', '\n'], ['MoveTo', 1, 6], ['Type', '\n']]],
+	['typescript', 'abc def', [['SetSelections', [[1, 1, 1, 4]]], ['Type', '$'], ['SetSelections', [[1, 5, 1, 8]]], ['Type', '$'], ['Undo'], ['Type', '{']]],
+	['typescript', 'x = `', [['CursorEnd'], ['Type', '$'], ['Type', '{'], ['Type', 'a'], ['Type', '}'], ['Undo'], ['Undo']]],
+	['typescript', 'x = `}`', [['MoveTo', 1, 6], ['Type', '$'], ['Type', '{'], ['Type', 'a']]],
+	['typescript', '/**\n * a\n * b\n */\nx', [['SelectAll'], ['Tab'], ['Tab'], ['Outdent']]],
+	['typescript', '\tif (x) {\n\n\t}', [['MoveTo', 2, 1], ['Tab'], ['Type', 'y'], ['MoveTo', 3, 1], ['Tab']]],
+	['typescript', 'a\nif (x)\n\n', [['MoveTo', 3, 1], ['Tab'], ['MoveTo', 4, 1], ['Tab']]],
+	['python', 'def f(x):', [['CursorEnd'], ['Type', '\n'], ['Type', 'return 1'], ['Type', '\n'], ['Type', 'class A:'], ['Type', '\n']]],
+	['python', 's = ', [['CursorEnd'], ['Type', 'f"'], ['Type', 'x'], ['Type', '"'], ['Type', ' + r\''], ['Undo'], ['Undo']]],
+	['python', 'x = ""', [['MoveTo', 1, 6], ['Type', 'b"']]],
+	['python', 'if x:\n\n', [['MoveTo', 2, 1], ['Tab'], ['MoveTo', 3, 1], ['Tab']]],
+];
+
+/** JSON with comments and trailing commas, as language configurations are written. */
+function parseJsonc(text) {
+	let out = '';
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i];
+		if (c === '"') {
+			let j = i + 1;
+			while (text[j] !== '"') {
+				j += text[j] === '\\' ? 2 : 1;
+			}
+			out += text.slice(i, j + 1);
+			i = j;
+		} else if (c === '/' && text[i + 1] === '/') {
+			while (i < text.length && text[i] !== '\n') {
+				i++;
+			}
+			out += '\n';
+		} else if (c === '/' && text[i + 1] === '*') {
+			i = text.indexOf('*/', i + 2) + 1;
+		} else {
+			out += c;
+		}
+	}
+	return JSON.parse(out.replace(/,(\s*[\]}])/g, '$1'));
+}
+
+function randomCode(r, lines) {
+	const out = [];
+	for (let n = 1 + Math.floor(r() * 7); n > 0; n--) {
+		out.push(pick(r, INDENTS) + pick(r, lines));
+	}
+	return out.join(r() < 0.1 ? '\r\n' : '\n');
+}
+
+/** Options for a language: VS Code's defaults (full automatic indentation), sometimes another value. */
+function randomLanguageOptions(r) {
+	const o = randomOptions(r);
+	const choices = {
+		autoIndent: ['none', 'keep', 'brackets', 'advanced'],
+		autoClosingBrackets: ['always', 'beforeWhitespace', 'never'],
+		autoClosingQuotes: ['always', 'never'],
+		autoClosingComments: ['always', 'beforeWhitespace', 'never'],
+		autoSurround: ['quotes', 'brackets'],
+		useTabStops: [false],
+	};
+	for (let k = r() < 0.65 ? 0 : 1; k > 0; k--) {
+		const name = pick(r, Object.keys(choices));
+		o.editor[name] = pick(r, choices[name]);
+	}
+	return o;
 }
 
 /** Checks VS Code's selections against its own text: inside the text, never inside a surrogate pair. */
@@ -385,6 +525,7 @@ export async function generateCursor({ vscode, commit, dir, out }) {
 	const editor = await openEditor(vscode, dir);
 	const bugs = [];
 	const scenarios = [];
+	const configurations = {};
 	try {
 		const r = rng(3);
 		for (let i = 0; i < 160; i++) {
@@ -438,6 +579,48 @@ export async function generateCursor({ vscode, commit, dir, out }) {
 			});
 			scenarios.push({ ...scenario, states });
 		}
+		for (const [name, file] of Object.entries(LANGUAGES).map(([n, l]) => [n, l.file])) {
+			configurations[name] = parseJsonc(readFileSync(join(vscode, file), 'utf8'));
+		}
+		for (const [i, [language, text, steps]] of FIXED.entries()) {
+			const scenario = { name: `${language} fixed ${i + 1}`, language, text, model: {}, editor: {}, steps };
+			const states = await editor.run({ ...scenario, languageConfiguration: configurations[language] });
+			scenarios.push({ ...scenario, states });
+		}
+		const g = rng(7);
+		for (const [name, language] of Object.entries(LANGUAGES)) {
+			for (let i = 0; i < (name === 'typescript' ? 320 : 160); i++) {
+				const text = randomCode(g, language.lines);
+				const { model, editor: editorOptions } = randomLanguageOptions(g);
+				const lines = text.split(/\r\n|\r|\n/);
+				const steps = [];
+				const closers = { '(': ')', '[': ']', '{': '}', '"': '"', "'": "'", '`': '`', '/**': '*/' };
+				for (let j = 0; j < 40; j++) {
+					const last = steps[steps.length - 1];
+					if (last && last[0] === 'Type' && last[1] in closers && g() < 0.5) {
+						steps.push(pick(g, [['Type', closers[last[1]]], ['Type', '\n'], ['Type', '\n'], ['Type', 'x'], ['DeleteLeft']]));
+						continue;
+					}
+					if (last && last[0] === 'Type' && last[1] === '\n' && g() < 0.4) {
+						// On a new line: a closing bracket, more text, Tab, or another Enter.
+						steps.push(['Type', pick(g, ['}', ')', ']', '{', '{', 'x', '* ', '\n', 'else', 'pass', '\t'])]);
+						continue;
+					}
+					steps.push(g() < 0.3 ? randomMove(g, lines) : g() < 0.08 ? ['Tab'] : randomEdit(g, language.typed));
+				}
+				const scenario = { name: `${name} ${i + 1}`, language: name, text, model, editor: editorOptions, steps };
+				const states = await editor.run({ ...scenario, languageConfiguration: configurations[name] });
+				let current = text;
+				states.forEach((s, j) => {
+					current = s.text ?? current;
+					const wrong = checkSelections(current, s.sel);
+					if (wrong.length) {
+						bugs.push({ where: `${scenario.name}, step ${j + 1}`, what: 'selection outside the text', vscode: wrong });
+					}
+				});
+				scenarios.push({ ...scenario, states });
+			}
+		}
 	} finally {
 		await editor.close();
 	}
@@ -447,6 +630,7 @@ export async function generateCursor({ vscode, commit, dir, out }) {
 		`"vscode_commit": ${JSON.stringify(commit)},`,
 		`"generated_by": "tools/vscode-oracle/cursor.mjs",`,
 		`"vscode_bugs": ${JSON.stringify(bugs)},`,
+		`"languages": ${JSON.stringify(configurations)},`,
 		'"scenarios": [',
 		scenarios.map((s) => JSON.stringify(s)).join(',\n'),
 		']',

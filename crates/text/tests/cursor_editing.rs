@@ -1,5 +1,6 @@
-//! Tests of VS Code's `editor/test/browser/controller/cursor.test.ts`, ported: the ones that need no language
-//! configuration beyond plain text's. Positions in the comments and helpers are VS Code's (from 1).
+//! Tests of VS Code's `editor/test/browser/controller/cursor.test.ts`, ported, and tests of typing in TypeScript
+//! and Python with the configurations VS Code ships (their expectations are what VS Code's editor did, see
+//! `fixtures/cursor.json`). Positions in the comments and helpers are VS Code's (from 1).
 
 use hutaca_text::{CursorConfig, Editor, Position, Selection, TextModel};
 
@@ -252,4 +253,89 @@ fn automatic_indentation_is_removed_when_left_alone() {
     e.cursor_up(false);
     e.type_text("x");
     assert_eq!(e.text(), "    xfoo\n", "the indentation Enter added goes with the next edit");
+}
+
+/// The configuration VS Code ships for `language`, as the oracle fixture embeds it.
+fn language(name: &str) -> hutaca_text::cursor::LanguageConfig {
+    let fixtures: serde_json::Value = serde_json::from_str(include_str!("fixtures/cursor.json")).expect("cursor.json");
+    let json = serde_json::to_string(&fixtures["languages"][name]).unwrap();
+    hutaca_text::cursor::LanguageConfig::from_json(&json).expect("language configuration")
+}
+
+fn editor_in(name: &str, lines: &[&str]) -> Editor {
+    let mut e = editor(lines);
+    e.set_language(language(name));
+    e
+}
+
+#[test]
+fn typescript_doc_comment_enter() {
+    let mut e = editor_in("typescript", &[""]);
+    e.type_text("/**");
+    assert_eq!(e.text(), "/** */", "the comment closes");
+    e.type_text("\nDoc.\n");
+    assert_eq!(e.text(), "/**\n * Doc.\n * \n */");
+    assert_eq!(e.selections(), [at(3, 4)]);
+}
+
+#[test]
+fn typescript_block_after_a_single_line_if() {
+    let mut e = editor_in("typescript", &["if (x)"]);
+    e.cursor_end(false, false);
+    e.type_text("\n");
+    assert_eq!(e.text(), "if (x)\n    ", "indented for the next line only");
+    e.type_text("{");
+    assert_eq!(e.text(), "if (x)\n{}", "the brace goes back to the if's indentation, closed");
+    e.type_text("\ny;\n}");
+    assert_eq!(e.text(), "if (x)\n{\n    y;\n}\n}", "the closing brace was typed after the line");
+}
+
+#[test]
+fn typescript_switch_case_indentation() {
+    let mut e = editor_in("typescript", &["switch (k) {"]);
+    e.cursor_end(false, false);
+    e.type_text("\ncase 1:\nbreak;");
+    assert_eq!(e.text(), "switch (k) {\n    case 1:\n        break;");
+}
+
+#[test]
+fn typescript_template_placeholder_closes_after_an_undo_stop() {
+    let mut e = editor_in("typescript", &["x = `"]);
+    e.cursor_end(false, false);
+    e.type_text("${");
+    assert_eq!(e.text(), "x = `${}");
+    e.undo();
+    assert_eq!(e.text(), "x = `${", "undo takes away only the closing brace");
+
+    let mut e = editor_in("typescript", &["x = `}`"]);
+    e.set_selections(&[at(1, 6)]);
+    e.type_text("${");
+    assert_eq!(e.text(), "x = `${}`", "the brace after the cursor already closes it");
+}
+
+#[test]
+fn typescript_enter_in_the_middle_of_white_space() {
+    let mut e = editor_in("typescript", &["    foo();    bar();"]);
+    e.set_selections(&[at(1, 11)]);
+    e.type_text("\n");
+    assert_eq!(e.text(), "    foo();\n        bar();");
+    assert_eq!(e.selections(), [at(2, 5)]);
+}
+
+#[test]
+fn typescript_tab_keeps_doc_comment_alignment() {
+    let mut e = editor_in("typescript", &["/**", " * a", " */", "x"]);
+    e.select_all();
+    e.tab();
+    assert_eq!(e.text(), "    /**\n     * a\n     */\n    x");
+}
+
+#[test]
+fn python_enter_after_a_colon_indents() {
+    let mut e = editor_in("python", &["def f(x):"]);
+    e.cursor_end(false, false);
+    e.type_text("\nreturn 1");
+    assert_eq!(e.text(), "def f(x):\n    return 1");
+    e.type_text(" + f\"");
+    assert_eq!(e.text(), "def f(x):\n    return 1 + f\"\"", "a prefixed string closes");
 }

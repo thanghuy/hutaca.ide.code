@@ -4,6 +4,7 @@
 //! VS Code's positions are lines and columns from 1, columns in UTF-16 code units; here they become lines from 0
 //! and byte columns of the line they are on.
 
+use hutaca_text::cursor::LanguageConfig;
 use hutaca_text::cursor::{
     AutoClosingEditStrategy, AutoClosingStrategy, AutoIndent, AutoSurround, MultiCursorPaste, WordNavigation,
 };
@@ -103,6 +104,7 @@ fn config(scenario: &Value) -> CursorConfig {
         insert_spaces: m["insertSpaces"].as_bool().unwrap_or(true),
         auto_closing_brackets: closing(&e["autoClosingBrackets"], d.auto_closing_brackets),
         auto_closing_quotes: closing(&e["autoClosingQuotes"], d.auto_closing_quotes),
+        auto_closing_comments: closing(&e["autoClosingComments"], d.auto_closing_comments),
         auto_closing_delete: closing_edit(&e["autoClosingDelete"], d.auto_closing_delete),
         auto_closing_overtype: closing_edit(&e["autoClosingOvertype"], d.auto_closing_overtype),
         auto_surround: match e["autoSurround"].as_str() {
@@ -187,31 +189,61 @@ fn run(editor: &mut Editor, step: &Value) {
     }
 }
 
+/// Replays one scenario; the first step where Hutaca and VS Code differ.
+fn replay(scenario: &Value, languages: &Value) -> Result<usize, String> {
+    let name = scenario["name"].as_str().unwrap();
+    let mut text = scenario["text"].as_str().unwrap().to_string();
+    let mut model = TextModel::new(&text);
+    model.set_trim_auto_whitespace(scenario["model"]["trimAutoWhitespace"].as_bool().unwrap_or(true));
+    let mut editor = Editor::new(model, config(scenario));
+    if let Some(language) = scenario["language"].as_str() {
+        let json = serde_json::to_string(&languages[language]).unwrap();
+        editor.set_language(LanguageConfig::from_json(&json).expect("language configuration"));
+    }
+    let mut steps = 0;
+    for (i, (step, state)) in
+        scenario["steps"].as_array().unwrap().iter().zip(scenario["states"].as_array().unwrap()).enumerate()
+    {
+        let what = format!("{name}, step {} {step}", i + 1);
+        let before = editor.text();
+        run(&mut editor, step);
+        if let Some(t) = state["text"].as_str() {
+            text = t.to_string();
+        }
+        if editor.text() != text {
+            return Err(format!("{what}: text\n  before {before:?}\n  got    {:?}\n  vscode {text:?}", editor.text()));
+        }
+        let expected = selections(&lines_of(&text), &state["sel"]);
+        if editor.selections() != expected {
+            return Err(format!(
+                "{what}: selections in {text:?}\n  got    {:?}\n  vscode {expected:?}",
+                editor.selections()
+            ));
+        }
+        steps += 1;
+    }
+    Ok(steps)
+}
+
 #[test]
 fn cursors_match_vscode() {
     let f = fixtures();
     let scenarios = f["scenarios"].as_array().unwrap();
     assert!(scenarios.len() >= 100);
     let mut steps = 0;
+    let mut failures = Vec::new();
     for scenario in scenarios {
-        let name = scenario["name"].as_str().unwrap();
-        let mut text = scenario["text"].as_str().unwrap().to_string();
-        let mut model = TextModel::new(&text);
-        model.set_trim_auto_whitespace(scenario["model"]["trimAutoWhitespace"].as_bool().unwrap_or(true));
-        let mut editor = Editor::new(model, config(scenario));
-        for (i, (step, state)) in
-            scenario["steps"].as_array().unwrap().iter().zip(scenario["states"].as_array().unwrap()).enumerate()
-        {
-            let what = format!("{name}, step {} {step}", i + 1);
-            run(&mut editor, step);
-            if let Some(t) = state["text"].as_str() {
-                text = t.to_string();
-            }
-            assert_eq!(editor.text(), text, "{what}: text");
-            let expected = selections(&lines_of(&text), &state["sel"]);
-            assert_eq!(editor.selections(), expected, "{what}: selections in {text:?}");
-            steps += 1;
+        match replay(scenario, &f["languages"]) {
+            Ok(n) => steps += n,
+            Err(e) => failures.push(e),
         }
     }
-    assert!(steps > 15000, "{steps} steps compared");
+    let shown: Vec<&String> = failures.iter().take(8).collect();
+    assert!(
+        failures.is_empty(),
+        "{} scenarios differ from VS Code; the first ones:\n{}",
+        failures.len(),
+        shown.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("\n")
+    );
+    assert!(steps > 25000, "{steps} steps compared");
 }
