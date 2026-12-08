@@ -8,11 +8,12 @@ use egui::{
     Align, Align2, Color32, CornerRadius, Frame, Id, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, Panel,
     Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, UiBuilder, vec2,
 };
+use hutaca_core::config::ConfigSource;
 use hutaca_core::lang::Family;
 use hutaca_core::workspace::{TreeNode, breadcrumb};
-use hutaca_core::{ConfigKind, Severity};
+use hutaca_core::{ConfigKind, DebugAdapterKind, Severity};
 
-use crate::app::{Action, Activity, BottomTab, HutacaApp, ListKind, PromptKind, VarNode};
+use crate::app::{Action, Activity, BottomTab, HutacaApp, ListKind, PromptKind, RunView, VarNode};
 use crate::editor::{self, Conflict, EditorAction, EditorState};
 use crate::icons::{self, Icon};
 use crate::termview;
@@ -140,6 +141,42 @@ fn badge(ui: &mut Ui, text: &str, color: Color32) {
     ui.painter().galley(rect.center() - galley.size() / 2.0, galley, theme::BG_TITLE);
 }
 
+/// The short colored tag of a configuration's kind, as in the run panel.
+fn kind_badge(c: &hutaca_core::RunConfig) -> (String, Color32) {
+    let rgb = |r, g, b| Color32::from_rgb(r, g, b);
+    match c.kind {
+        ConfigKind::DotNet => (".NET".into(), rgb(0xb4, 0xa0, 0xf5)),
+        ConfigKind::Angular => ("NG".into(), rgb(0xf4, 0x7a, 0x8e)),
+        ConfigKind::React => ("R".into(), rgb(0x61, 0xda, 0xfb)),
+        ConfigKind::Vue => ("V".into(), rgb(0x42, 0xb8, 0x83)),
+        ConfigKind::Node => ("JS".into(), rgb(0x8c, 0xc8, 0x4b)),
+        ConfigKind::Custom => ("$".into(), theme::TEXT_WEAK),
+        ConfigKind::Compound => {
+            // Initials of the name: "Full stack" → FS.
+            let initials: String =
+                c.name.split_whitespace().filter_map(|w| w.chars().next()).take(2).collect::<String>().to_uppercase();
+            (if initials.is_empty() { "+".into() } else { initials }, rgb(0xd7, 0xa4, 0xf0))
+        }
+    }
+}
+
+/// A configuration's tag: its letters in a box of the same color.
+fn config_badge(ui: &mut Ui, text: &str, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(30.0, 22.0), Sense::hover());
+    ui.painter().rect_stroke(rect, 4.0, Stroke::new(1.0, color), egui::StrokeKind::Inside);
+    let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::new(10.0, theme::bold()), color);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, color);
+}
+
+/// The second line of a configuration's row: what it is and where.
+fn config_sub(c: &hutaca_core::RunConfig) -> String {
+    match c.kind {
+        ConfigKind::Compound => c.members.join(" + "),
+        _ if c.cwd.is_empty() => c.kind.label().to_string(),
+        _ => format!("{} · {}", c.kind.label(), c.cwd),
+    }
+}
+
 fn mono(text: impl Into<String>, color: Color32) -> RichText {
     RichText::new(text).monospace().color(color)
 }
@@ -169,6 +206,8 @@ impl HutacaApp {
         self.titlebar(ui);
         self.status_bar(ui);
         self.activity_bar(ui);
+        self.run_bar(ui);
+        self.run_panel(ui);
         self.sidebar(ui);
         if self.panel_open {
             self.bottom_panel(ui);
@@ -262,10 +301,13 @@ impl HutacaApp {
             {
                 a.push(Action::CommandPalette);
             }
-            for (key, activity) in [(Key::E, Activity::Explorer), (Key::D, Activity::Run), (Key::G, Activity::Git)] {
+            for (key, activity) in [(Key::E, Activity::Explorer), (Key::G, Activity::Git)] {
                 if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, key)) {
                     a.push(Action::ShowActivity(activity));
                 }
+            }
+            if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::D)) {
+                a.push(Action::ShowRunView(RunView::Run));
             }
             if app_keys && i.consume_shortcut(&shortcut(Modifiers::COMMAND, Key::B)) {
                 a.push(Action::ToggleSidebar);
@@ -535,7 +577,6 @@ impl HutacaApp {
                 let items = [
                     (Activity::Explorer, Icon::Files, "Explorer"),
                     (Activity::Search, Icon::Search, "Search (Ctrl+Shift+F)"),
-                    (Activity::Run, Icon::RunPanel, "Run & Debug"),
                     (Activity::Git, Icon::Git, "Git"),
                 ];
                 let mut chosen = None;
@@ -582,7 +623,6 @@ impl HutacaApp {
             .show(ui, |ui| {
                 // The panel's title row, with its actions on the right.
                 let title = match self.activity {
-                    Activity::Run => "Run and Debug",
                     Activity::Explorer => "Explorer",
                     Activity::Search => "Search",
                     Activity::Git => "Git",
@@ -601,13 +641,7 @@ impl HutacaApp {
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
-                            if self.activity == Activity::Run
-                                && icons::button(ui, Icon::Gear, theme::TEXT_WEAK, 24.0, "Edit .hutaca/launch.toml")
-                                    .clicked()
-                            {
-                                a.push(Action::EditLaunchFile);
-                            }
-                            if matches!(self.activity, Activity::Run | Activity::Explorer | Activity::Git)
+                            if matches!(self.activity, Activity::Explorer | Activity::Git)
                                 && icons::button(ui, Icon::Refresh, theme::TEXT_WEAK, 24.0, "Reload").clicked()
                             {
                                 a.push(Action::Reload);
@@ -627,7 +661,6 @@ impl HutacaApp {
                     },
                 );
                 ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.activity {
-                    Activity::Run => self.run_view(ui, &mut a),
                     Activity::Explorer => self.explorer_view(ui, &mut a),
                     Activity::Search => self.search_view(ui, &mut a),
                     Activity::Git => self.git_view(ui, &mut a),
@@ -636,199 +669,283 @@ impl HutacaApp {
         self.actions.extend(a);
     }
 
-    fn run_view(&self, ui: &mut Ui, a: &mut Vec<Action>) {
-        ui.label(theme::caps("Configurations"));
+    // ----- Run panel (right) ----------------------------------------------------
+
+    /// The icon bar on the right edge: the run panel's views.
+    fn run_bar(&mut self, ui: &mut Ui) {
+        Panel::right("run-bar")
+            .exact_size(48.0)
+            .resizable(false)
+            .frame(
+                Frame::new()
+                    .fill(theme::BG_ACTIVITY)
+                    .inner_margin(Margin::symmetric(7, 8))
+                    .stroke(Stroke::new(1.0, theme::BORDER)),
+            )
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                let items =
+                    [(RunView::Run, Icon::RunPanel, "Run (Ctrl+Shift+D)"), (RunView::Debug, Icon::Bug, "Debug")];
+                let mut chosen = None;
+                for (view, icon, tip) in items {
+                    let selected = self.run_view == view && self.run_open;
+                    let color = if selected { theme::TEXT } else { theme::TEXT_WEAK };
+                    let r = icons::button(ui, icon, color, 34.0, tip);
+                    if selected {
+                        let bar = egui::Rect::from_min_size(
+                            egui::pos2(r.rect.right() + 4.0, r.rect.top() + 4.0),
+                            vec2(3.0, r.rect.height() - 8.0),
+                        );
+                        ui.painter().rect_filled(bar, 1.5, theme::ACCENT);
+                    }
+                    if view == RunView::Debug && self.debug.is_some() {
+                        ui.painter().circle_filled(r.rect.right_bottom() - vec2(7.0, 7.0), 3.5, theme::ACCENT);
+                    }
+                    if r.clicked() {
+                        chosen = Some(view);
+                    }
+                }
+                if let Some(v) = chosen {
+                    // The active icon again hides the panel.
+                    self.run_open = !(self.run_open && self.run_view == v);
+                    self.run_view = v;
+                }
+            });
+    }
+
+    fn run_panel(&mut self, ui: &mut Ui) {
+        if !self.run_open {
+            return;
+        }
+        let mut a = Vec::new();
+        let width = ui.available_width();
+        Panel::right("run-panel")
+            .default_size((width * 0.22).clamp(290.0, 340.0))
+            .min_size(240.0)
+            .max_size((width * 0.45).max(260.0))
+            .resizable(true)
+            .frame(
+                Frame::new()
+                    .fill(theme::BG_PANEL)
+                    .inner_margin(Margin { left: 0, right: 0, top: 0, bottom: 8 })
+                    .stroke(Stroke::new(1.0, theme::BORDER)),
+            )
+            .show(ui, |ui| {
+                let title = match self.run_view {
+                    RunView::Run => "Run",
+                    RunView::Debug => "Debug",
+                };
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), 38.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.add_space(16.0);
+                        ui.label(
+                            RichText::new(title.to_uppercase())
+                                .size(theme::FS_CAPS)
+                                .color(theme::TEXT_WEAK)
+                                .family(theme::bold())
+                                .extra_letter_spacing(0.8),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.add_space(8.0);
+                            ui.spacing_mut().item_spacing.x = 2.0;
+                            match self.run_view {
+                                RunView::Run => {
+                                    if icons::button(ui, Icon::Gear, theme::TEXT_WEAK, 24.0, "Edit .hutaca/launch.toml")
+                                        .clicked()
+                                    {
+                                        a.push(Action::EditLaunchFile);
+                                    }
+                                    if icons::button(ui, Icon::Refresh, theme::TEXT_WEAK, 24.0, "Rescan workspace")
+                                        .clicked()
+                                    {
+                                        a.push(Action::Reload);
+                                    }
+                                }
+                                RunView::Debug => {
+                                    if self.debug.is_some()
+                                        && icons::button(ui, Icon::Stop, theme::RED, 24.0, "Stop debugging (Shift+F5)")
+                                            .clicked()
+                                    {
+                                        a.push(Action::StopAll);
+                                    }
+                                }
+                            }
+                        });
+                    },
+                );
+                ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.run_view {
+                    RunView::Run => self.run_list(ui, &mut a),
+                    RunView::Debug => self.debug_view(ui, &mut a),
+                });
+            });
+        self.actions.extend(a);
+    }
+
+    /// A caption of the run panel, with an open-section chevron.
+    fn panel_section(ui: &mut Ui, text: &str) {
         ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            ui.spacing_mut().item_spacing.x = 3.0;
+            icons::inline(ui, Icon::Chevron, theme::TEXT_WEAK, 13.0);
+            ui.label(RichText::new(text.to_uppercase()).size(theme::FS_CAPS).color(theme::TEXT).family(theme::bold()));
+        });
+        ui.add_space(4.0);
+    }
+
+    /// Indented content in the run panel.
+    fn padded(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+        Frame::new().inner_margin(Margin { left: 16, right: 12, top: 0, bottom: 0 }).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        });
+    }
+
+    fn run_list(&self, ui: &mut Ui, a: &mut Vec<Action>) {
+        ui.spacing_mut().item_spacing.y = 0.0;
         if let Some(e) = &self.config_error {
-            ui.label(RichText::new(e).color(theme::RED).size(theme::FS_SMALL));
+            Self::padded(ui, |ui| {
+                ui.label(RichText::new(e).color(theme::RED).size(theme::FS_SMALL));
+            });
         }
         if self.root.is_none() {
-            hint(ui, "Open a folder to find its projects.");
-            ui.add_space(4.0);
-            if ui.button("Open folder…").clicked() {
-                a.push(Action::OpenFolderDialog);
-            }
-        } else if self.configs.is_empty() {
-            hint(ui, "No .csproj or package.json found.");
+            Self::padded(ui, |ui| {
+                hint(ui, "Open a folder to find its projects.");
+                ui.add_space(6.0);
+                if ui.button("Open folder…").clicked() {
+                    a.push(Action::OpenFolderDialog);
+                }
+            });
+            return;
         }
-        ui.spacing_mut().item_spacing.y = 6.0;
+        Self::panel_section(
+            ui,
+            match self.config_source {
+                ConfigSource::Detected => "Detected in workspace",
+                ConfigSource::LaunchFile => "From .hutaca/launch.toml",
+            },
+        );
+        if self.configs.is_empty() {
+            Self::padded(ui, |ui| hint(ui, "No .csproj or package.json found."));
+            return;
+        }
         for (i, c) in self.configs.iter().enumerate() {
-            self.config_card(ui, i, c, a);
+            self.config_row(ui, i, c, a);
         }
-        ui.spacing_mut().item_spacing.y = 2.0;
-
-        if let Some(d) = &self.debug
-            && d.stopped.is_some()
-        {
-            section(ui, "Call stack");
-            for (i, f) in d.frames.iter().enumerate() {
-                let file = f
-                    .path
-                    .as_ref()
-                    .and_then(|p| p.file_name())
-                    .map(|n| format!("{}:{}", n.to_string_lossy(), f.line + 1))
-                    .unwrap_or_default();
-                let color = if f.path.is_some() { theme::TEXT } else { theme::TEXT_FAINT };
-                let r = row(ui, ("frame", i), i == d.selected_frame, |ui| {
-                    if i == d.selected_frame {
-                        icons::inline(ui, Icon::Caret, theme::YELLOW, 12.0);
-                    } else {
-                        ui.add_space(12.0);
-                    }
-                    ui.add(Label::new(mono(&f.name, color)).truncate().selectable(false));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.add(
-                            Label::new(RichText::new(file).size(theme::FS_SMALL).color(theme::TEXT_FAINT))
-                                .selectable(false),
-                        );
-                    });
-                });
-                if r.clicked() {
-                    a.push(Action::SelectFrame(i));
-                }
-            }
-            section(ui, "Variables");
-            vars_tree(ui, &d.scopes, &mut Vec::new(), a);
-        }
-
-        section(ui, "Breakpoints");
-        if self.breakpoints.is_empty() {
-            hint(ui, "Click left of a line number, or press F9.");
-        }
-        for (path, lines) in &self.breakpoints {
-            for &line in lines {
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                let mut remove = false;
-                let r = row(ui, ("bp", path, line), false, |ui| {
-                    dot(ui, theme::RED);
-                    ui.add(Label::new(RichText::new(&name).color(theme::TEXT)).selectable(false));
-                    ui.add(
-                        Label::new(
-                            RichText::new(format!("{}", line + 1)).color(theme::TEXT_FAINT).size(theme::FS_SMALL),
-                        )
-                        .selectable(false),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if icons::button(ui, Icon::Close, theme::TEXT_FAINT, 18.0, "Remove").clicked() {
-                            remove = true;
-                        }
-                    });
-                });
-                if remove {
-                    a.push(Action::RemoveBreakpoint(path.clone(), line));
-                } else if r.on_hover_text(rel(self, path)).clicked() {
-                    a.push(Action::OpenFile(path.clone(), Some((line, 0))));
-                }
-            }
-        }
-
-        section(ui, "Tools");
-        let tool = |ui: &mut Ui, name: &str, what: &str, ok: bool, tip: String| {
-            row(ui, ("tool", name), false, |ui| {
-                dot(ui, if ok { theme::GREEN } else { theme::YELLOW });
-                ui.add(
-                    Label::new(RichText::new(name).color(if ok { theme::TEXT } else { theme::TEXT_WEAK }))
-                        .selectable(false),
-                );
-                ui.add(
-                    Label::new(RichText::new(what).color(theme::TEXT_FAINT).size(theme::FS_SMALL)).selectable(false),
-                );
-                if !ok {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new("missing").color(theme::YELLOW).size(theme::FS_SMALL));
-                    });
-                }
-            })
-            .on_hover_text(tip);
-        };
-        let missing = || "Not installed: run scripts/install-debuggers".to_string();
-        tool(
-            ui,
-            "netcoredbg",
-            ".NET debug",
-            self.netcoredbg.is_some(),
-            self.netcoredbg.as_ref().map(|s| s.program.display().to_string()).unwrap_or_else(missing),
-        );
-        tool(
-            ui,
-            "js-debug",
-            "Angular/React debug",
-            self.js_debug.is_some(),
-            self.js_debug.as_ref().map(|s| s.program.display().to_string()).unwrap_or_else(missing),
-        );
-        for (family, label) in [(Family::CSharp, "C# LSP"), (Family::Web, "TS/JS LSP")] {
-            if let Some((text, ok)) = self.lsp_label(family) {
-                tool(ui, label, &text, ok, text.clone());
-            }
+        if let Some(c) = self.configs.get(self.selected_config) {
+            ui.add_space(12.0);
+            self.config_details(ui, c, a);
         }
     }
 
-    fn config_card(&self, ui: &mut Ui, i: usize, c: &hutaca_core::RunConfig, a: &mut Vec<Action>) {
+    /// Whether a configuration (or one of a compound's members) is being debugged, runs, or neither.
+    fn config_status(&self, i: usize) -> (&'static str, Color32) {
+        let c = &self.configs[i];
+        let debugging = self.debug.as_ref().is_some_and(|d| d.name == c.name || c.members.contains(&d.name));
+        if debugging {
+            ("Debugging", theme::ACCENT)
+        } else if self.is_config_or_members_running(i) {
+            ("Running", theme::GREEN)
+        } else {
+            ("Stopped", theme::TEXT_FAINT)
+        }
+    }
+
+    fn config_row(&self, ui: &mut Ui, i: usize, c: &hutaca_core::RunConfig, a: &mut Vec<Action>) {
         let selected = i == self.selected_config;
-        let running = self.is_config_running(&c.name)
-            || (c.kind == ConfigKind::Compound && c.members.iter().any(|m| self.is_config_running(m)));
+        let (status, status_color) = self.config_status(i);
+        let running = status != "Stopped";
         let resp = ui
-            .scope_builder(UiBuilder::new().id_salt(("card", i)).sense(Sense::click()), |ui| {
+            .scope_builder(UiBuilder::new().id_salt(("config", i)).sense(Sense::click()), |ui| {
                 let hovered = ui.response().hovered();
-                let fill = match (selected, hovered) {
-                    (true, _) => Color32::from_rgba_unmultiplied(0xf0, 0x74, 0x2b, 0x14),
-                    (false, true) => theme::BG_CARD_HOVER,
-                    (false, false) => theme::BG_CARD,
+                let fill = if selected {
+                    theme::BG_SELECTED
+                } else if hovered {
+                    theme::BG_HOVER
+                } else {
+                    Color32::TRANSPARENT
                 };
-                Frame::new()
+                let frame = Frame::new()
                     .fill(fill)
-                    .stroke(Stroke::new(1.0, if selected { theme::ACCENT } else { theme::BORDER }))
-                    .corner_radius(CornerRadius::same(8))
-                    .inner_margin(Margin { left: 12, right: 6, top: 8, bottom: 8 })
+                    .inner_margin(Margin { left: 12, right: 8, top: 7, bottom: 7 })
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            let text_width = (ui.available_width() - 60.0).max(60.0);
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            let (text, color) = kind_badge(c);
+                            config_badge(ui, &text, color);
+                            let text_width = (ui.available_width() - 64.0).max(60.0);
                             ui.vertical(|ui| {
                                 ui.set_max_width(text_width);
-                                ui.spacing_mut().item_spacing.y = 2.0;
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 6.0;
-                                    if running {
-                                        dot(ui, theme::GREEN);
-                                    }
-                                    ui.add(
-                                        Label::new(theme::strong(&c.name, 13.5).color(theme::TEXT))
-                                            .truncate()
-                                            .selectable(false),
-                                    );
-                                    ui.add(
-                                        Label::new(
-                                            RichText::new(c.kind.label())
-                                                .size(theme::FS_SMALL)
-                                                .color(theme::TEXT_FAINT),
-                                        )
-                                        .selectable(false),
-                                    );
-                                });
+                                ui.spacing_mut().item_spacing.y = 1.0;
                                 ui.add(
-                                    Label::new(
-                                        RichText::new(c.summary()).monospace().size(12.0).color(theme::TEXT_WEAK),
-                                    )
-                                    .truncate()
-                                    .selectable(false),
+                                    Label::new(RichText::new(&c.name).color(theme::TEXT_BRIGHT))
+                                        .truncate()
+                                        .selectable(false),
                                 );
+                                let mut job = egui::text::LayoutJob::default();
+                                let small = |color| egui::TextFormat {
+                                    font_id: egui::FontId::proportional(theme::FS_CAPS),
+                                    color,
+                                    ..Default::default()
+                                };
+                                job.append("● ", 0.0, small(status_color));
+                                job.append(&format!("{status} · {}", config_sub(c)), 0.0, small(theme::TEXT_WEAK));
+                                job.wrap.max_rows = 1;
+                                job.wrap.break_anywhere = true;
+                                ui.add(Label::new(job).truncate().selectable(false));
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
-                                if icons::button(ui, Icon::Debug, theme::ACCENT, 28.0, "Debug").clicked() {
-                                    a.push(Action::Debug(i));
-                                }
                                 if running {
-                                    if icons::button(ui, Icon::Stop, theme::RED, 28.0, "Stop").clicked() {
+                                    if icons::button(ui, Icon::Stop, theme::RED, 28.0, &format!("Stop {}", c.name))
+                                        .clicked()
+                                    {
                                         a.push(Action::StopConfig(i));
                                     }
-                                } else if icons::button(ui, Icon::Run, theme::GREEN, 28.0, "Run").clicked() {
-                                    a.push(Action::Run(i));
+                                    if status == "Running"
+                                        && icons::button(
+                                            ui,
+                                            Icon::Refresh,
+                                            theme::BLUE,
+                                            28.0,
+                                            &format!("Restart {}", c.name),
+                                        )
+                                        .clicked()
+                                    {
+                                        a.push(Action::Restart(i));
+                                    }
+                                } else {
+                                    if icons::button(
+                                        ui,
+                                        Icon::Bug,
+                                        theme::TEXT_WEAK,
+                                        28.0,
+                                        &format!("Debug {}", c.name),
+                                    )
+                                    .clicked()
+                                    {
+                                        a.push(Action::Debug(i));
+                                    }
+                                    if icons::button(ui, Icon::Run, theme::GREEN, 28.0, &format!("Run {}", c.name))
+                                        .clicked()
+                                    {
+                                        a.push(Action::Run(i));
+                                    }
                                 }
                             });
                         });
                     });
+                if selected {
+                    let r = frame.response.rect;
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(r.left_top(), vec2(2.0, r.height())),
+                        0.0,
+                        theme::ACCENT,
+                    );
+                }
             })
             .response;
         if resp.clicked() {
@@ -837,6 +954,265 @@ impl HutacaApp {
         if resp.double_clicked() {
             a.push(Action::Run(i));
         }
+    }
+
+    /// The selected configuration: what Run starts, where, and what Debug needs.
+    fn config_details(&self, ui: &mut Ui, c: &hutaca_core::RunConfig, a: &mut Vec<Action>) {
+        let i = self.selected_config;
+        Frame::new().outer_margin(Margin { left: 12, right: 12, top: 0, bottom: 16 }).show(ui, |ui| {
+            Frame::new()
+                .fill(theme::BG_CARD)
+                .stroke(Stroke::new(1.0, theme::BORDER))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(Margin::same(12))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 10.0;
+                    ui.horizontal(|ui| {
+                        ui.add(Label::new(theme::strong(&c.name, 13.0).color(theme::TEXT_BRIGHT)).selectable(false));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(RichText::new(c.kind.label()).size(theme::FS_CAPS).color(theme::TEXT_WEAK));
+                        });
+                    });
+                    let field = |ui: &mut Ui, label: &str, add: &mut dyn FnMut(&mut Ui)| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.label(RichText::new(label).size(theme::FS_CAPS).color(theme::TEXT_WEAK));
+                            add(ui);
+                        });
+                    };
+                    let command = if c.kind == ConfigKind::Compound {
+                        c.members
+                            .iter()
+                            .filter_map(|m| self.configs.iter().find(|x| &x.name == m))
+                            .map(|m| m.command.clone())
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    } else {
+                        c.command.clone()
+                    };
+                    field(ui, "Command", &mut |ui| {
+                        ui.add(Label::new(mono(&command, theme::CODE_YELLOW).size(11.5)).wrap());
+                    });
+                    let folder = if c.kind == ConfigKind::Compound {
+                        format!(". ({} processes)", c.members.len())
+                    } else if c.cwd.is_empty() {
+                        ".".to_string()
+                    } else {
+                        c.cwd.clone()
+                    };
+                    field(ui, "Folder", &mut |ui| {
+                        ui.add(Label::new(mono(&folder, theme::TEXT).size(11.5)).wrap());
+                    });
+                    if let Some(url) = c.debug.as_ref().and_then(|d| d.url.as_ref()) {
+                        field(ui, "Opens", &mut |ui| {
+                            ui.hyperlink_to(RichText::new(url).size(theme::FS_SMALL).color(theme::BLUE), url);
+                        });
+                    }
+                    let adapters: Vec<DebugAdapterKind> = if c.kind == ConfigKind::Compound {
+                        c.members
+                            .iter()
+                            .filter_map(|m| self.configs.iter().find(|x| &x.name == m))
+                            .filter_map(|m| m.debug.as_ref().map(|d| d.adapter))
+                            .collect()
+                    } else {
+                        c.debug.iter().map(|d| d.adapter).collect()
+                    };
+                    if !adapters.is_empty() {
+                        field(ui, "Debugger", &mut |ui| {
+                            let mut seen = Vec::new();
+                            for kind in &adapters {
+                                if seen.contains(kind) {
+                                    continue;
+                                }
+                                seen.push(*kind);
+                                let (name, found) = match kind {
+                                    DebugAdapterKind::Netcoredbg => ("netcoredbg (.NET)", self.netcoredbg.is_some()),
+                                    DebugAdapterKind::JsDebug => ("js-debug (Chrome / Edge)", self.js_debug.is_some()),
+                                };
+                                let (mark, color, note) = if found {
+                                    ("✓", theme::GREEN, "")
+                                } else {
+                                    ("!", theme::YELLOW, ": not installed, run scripts/install-debuggers")
+                                };
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    ui.label(RichText::new(mark).color(color).size(theme::FS_SMALL));
+                                    ui.label(RichText::new(format!("{name}{note}")).size(theme::FS_SMALL));
+                                });
+                            }
+                        });
+                    }
+                    ui.columns(2, |cols| {
+                        let run = egui::Button::new(RichText::new("▶  Run   Ctrl+F5").color(Color32::WHITE))
+                            .fill(theme::ACCENT)
+                            .stroke(Stroke::NONE)
+                            .min_size(vec2(cols[0].available_width(), 28.0));
+                        if cols[0].add(run).clicked() {
+                            a.push(Action::Run(i));
+                        }
+                        let debug = egui::Button::new(RichText::new("Debug   F5").color(theme::TEXT_BRIGHT))
+                            .fill(theme::BG_ACTIVE)
+                            .stroke(Stroke::new(1.0, theme::BORDER_STRONG))
+                            .min_size(vec2(cols[1].available_width(), 28.0));
+                        if cols[1].add(debug).clicked() {
+                            a.push(Action::Debug(i));
+                        }
+                    });
+                });
+        });
+    }
+
+    fn debug_view(&self, ui: &mut Ui, a: &mut Vec<Action>) {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        match &self.debug {
+            Some(d) if d.stopped.is_some() => {
+                Self::panel_section(ui, "Variables");
+                Self::padded(ui, |ui| vars_tree(ui, &d.scopes, &mut Vec::new(), a));
+                ui.add_space(8.0);
+                Self::panel_section(ui, "Call stack");
+                Self::padded(ui, |ui| {
+                    for (i, f) in d.frames.iter().enumerate() {
+                        let file = f
+                            .path
+                            .as_ref()
+                            .and_then(|p| p.file_name())
+                            .map(|n| format!("{}:{}", n.to_string_lossy(), f.line + 1))
+                            .unwrap_or_default();
+                        let color = if f.path.is_some() { theme::TEXT } else { theme::TEXT_FAINT };
+                        let r = row(ui, ("frame", i), i == d.selected_frame, |ui| {
+                            if i == d.selected_frame {
+                                icons::inline(ui, Icon::Caret, theme::YELLOW, 12.0);
+                            } else {
+                                ui.add_space(12.0);
+                            }
+                            ui.add(Label::new(mono(&f.name, color)).truncate().selectable(false));
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.add(
+                                    Label::new(RichText::new(file).size(theme::FS_SMALL).color(theme::TEXT_FAINT))
+                                        .selectable(false),
+                                );
+                            });
+                        });
+                        if r.clicked() {
+                            a.push(Action::SelectFrame(i));
+                        }
+                    }
+                });
+            }
+            Some(d) => {
+                Self::padded(ui, |ui| {
+                    ui.add_space(8.0);
+                    let what = if d.starting { "Starting" } else { "Running" };
+                    hint(ui, &format!("{what} {} under the debugger. Execution stops at breakpoints.", d.name));
+                });
+            }
+            None => {
+                Self::padded(ui, |ui| {
+                    ui.add_space(12.0);
+                    ui.add(
+                        Label::new(
+                            RichText::new(
+                                "No debug session. .NET uses netcoredbg, Angular / React / Vue use js-debug: \
+                                 no launch.json needed.",
+                            )
+                            .color(theme::TEXT_WEAK),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(10.0);
+                    if let Some(c) = self.configs.get(self.selected_config) {
+                        let b =
+                            egui::Button::new(RichText::new(format!("Debug {}   F5", c.name)).color(Color32::WHITE))
+                                .fill(theme::ACCENT)
+                                .stroke(Stroke::NONE)
+                                .min_size(vec2(ui.available_width(), 28.0));
+                        if ui.add(b).clicked() {
+                            a.push(Action::Debug(self.selected_config));
+                        }
+                    }
+                    ui.add_space(8.0);
+                });
+            }
+        }
+
+        ui.add_space(8.0);
+        Self::panel_section(ui, "Breakpoints");
+        Self::padded(ui, |ui| {
+            if self.breakpoints.is_empty() {
+                hint(ui, "Click left of a line number, or press F9.");
+            }
+            for (path, lines) in &self.breakpoints {
+                for &line in lines {
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let mut remove = false;
+                    let r = row(ui, ("bp", path, line), false, |ui| {
+                        dot(ui, theme::RED);
+                        ui.add(Label::new(RichText::new(&name).color(theme::TEXT)).selectable(false));
+                        ui.add(
+                            Label::new(
+                                RichText::new(format!("{}", line + 1)).color(theme::TEXT_FAINT).size(theme::FS_SMALL),
+                            )
+                            .selectable(false),
+                        );
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if icons::button(ui, Icon::Close, theme::TEXT_FAINT, 18.0, "Remove").clicked() {
+                                remove = true;
+                            }
+                        });
+                    });
+                    if remove {
+                        a.push(Action::RemoveBreakpoint(path.clone(), line));
+                    } else if r.on_hover_text(rel(self, path)).clicked() {
+                        a.push(Action::OpenFile(path.clone(), Some((line, 0))));
+                    }
+                }
+            }
+        });
+
+        ui.add_space(8.0);
+        Self::panel_section(ui, "Tools");
+        Self::padded(ui, |ui| {
+            let tool = |ui: &mut Ui, name: &str, what: &str, ok: bool, tip: String| {
+                row(ui, ("tool", name), false, |ui| {
+                    dot(ui, if ok { theme::GREEN } else { theme::YELLOW });
+                    ui.add(
+                        Label::new(RichText::new(name).color(if ok { theme::TEXT } else { theme::TEXT_WEAK }))
+                            .selectable(false),
+                    );
+                    ui.add(
+                        Label::new(RichText::new(what).color(theme::TEXT_FAINT).size(theme::FS_SMALL))
+                            .selectable(false),
+                    );
+                    if !ok {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(RichText::new("missing").color(theme::YELLOW).size(theme::FS_SMALL));
+                        });
+                    }
+                })
+                .on_hover_text(tip);
+            };
+            let missing = || "Not installed: run scripts/install-debuggers".to_string();
+            tool(
+                ui,
+                "netcoredbg",
+                ".NET debug",
+                self.netcoredbg.is_some(),
+                self.netcoredbg.as_ref().map(|s| s.program.display().to_string()).unwrap_or_else(missing),
+            );
+            tool(
+                ui,
+                "js-debug",
+                "Angular/React debug",
+                self.js_debug.is_some(),
+                self.js_debug.as_ref().map(|s| s.program.display().to_string()).unwrap_or_else(missing),
+            );
+            for (family, label) in [(Family::CSharp, "C# LSP"), (Family::Web, "TS/JS LSP")] {
+                if let Some((text, ok)) = self.lsp_label(family) {
+                    tool(ui, label, &text, ok, text.clone());
+                }
+            }
+        });
     }
 
     fn explorer_view(&mut self, ui: &mut Ui, a: &mut Vec<Action>) {

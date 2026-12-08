@@ -33,8 +33,14 @@ pub const DISK_CHECK_EVERY: Duration = Duration::from_millis(1500);
 pub enum Activity {
     Explorer,
     Search,
-    Run,
     Git,
+}
+
+/// The views of the panel on the right, picked in its own icon bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunView {
+    Run,
+    Debug,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -299,6 +305,10 @@ pub enum Action {
     ToggleSidebar,
     TogglePanel,
     ShowActivity(Activity),
+    /// Show a view of the run panel on the right.
+    ShowRunView(RunView),
+    /// Stop configuration `i`, then run it again.
+    Restart(usize),
     NextTab,
     PreviousTab,
     /// A line command on the active editor (from the palette).
@@ -359,6 +369,9 @@ pub struct HutacaApp {
     pub build_problems: BTreeMap<String, Vec<Problem>>,
     /// The side bar is shown (clicking the active activity icon hides it).
     pub sidebar_open: bool,
+    /// The run panel on the right: which view, and whether it is shown.
+    pub run_view: RunView,
+    pub run_open: bool,
     /// Give the keyboard to the workspace search field / terminal input on the next frame.
     pub focus_search: bool,
     pub focus_terminal: bool,
@@ -366,6 +379,8 @@ pub struct HutacaApp {
     pub lsp: HashMap<Family, LspSlot>,
     pub debug: Option<DebugState>,
     pending_debug: Option<(ProcessId, RunConfig, hutaca_dap::AdapterSpec)>,
+    /// A configuration stopped to be run again once its processes have exited.
+    restart: Option<String>,
     pub breakpoints: BTreeMap<PathBuf, BTreeSet<usize>>,
     pub list: Option<ListPopup>,
     pub quick_open: Option<QuickOpen>,
@@ -454,7 +469,7 @@ impl HutacaApp {
             config_source: ConfigSource::Detected,
             config_error: None,
             selected_config: 0,
-            activity: Activity::Run,
+            activity: Activity::Explorer,
             docs: Vec::new(),
             active: None,
             bottom_tab: BottomTab::Output,
@@ -463,12 +478,15 @@ impl HutacaApp {
             next_pid: 1,
             build_problems: BTreeMap::new(),
             sidebar_open: true,
+            run_view: RunView::Run,
+            run_open: true,
             focus_search: false,
             focus_terminal: false,
             lsp_problems: HashMap::new(),
             lsp: HashMap::new(),
             debug: None,
             pending_debug: None,
+            restart: None,
             breakpoints: BTreeMap::new(),
             list: None,
             quick_open: None,
@@ -1026,7 +1044,8 @@ impl HutacaApp {
         add("Toggle Side Bar", "Mod+B", A::ToggleSidebar);
         add("Toggle Panel", "Mod+J", A::TogglePanel);
         add("Show Explorer", "Mod+Shift+E", A::ShowActivity(Activity::Explorer));
-        add("Show Run and Debug", "Mod+Shift+D", A::ShowActivity(Activity::Run));
+        add("Show Run", "Mod+Shift+D", A::ShowRunView(RunView::Run));
+        add("Show Debug", "", A::ShowRunView(RunView::Debug));
         add("Show Source Control", "Mod+Shift+G", A::ShowActivity(Activity::Git));
         add("Show Terminal", "Ctrl+`", A::ShowBottom(BottomTab::Terminal));
         add("New Terminal", "", A::NewTerminal);
@@ -1358,6 +1377,13 @@ impl HutacaApp {
     }
 
     // ----- Running -----------------------------------------------------------
+
+    /// Configuration `i` runs, or (a compound) one of its members does.
+    pub fn is_config_or_members_running(&self, i: usize) -> bool {
+        let c = &self.configs[i];
+        self.is_config_running(&c.name)
+            || (c.kind == ConfigKind::Compound && c.members.iter().any(|m| self.is_config_running(m)))
+    }
 
     pub fn is_config_running(&self, name: &str) -> bool {
         self.procs.values().any(|p| p.config == name) || self.debug.as_ref().is_some_and(|d| d.name == name)
@@ -1916,6 +1942,13 @@ impl HutacaApp {
                 }
             }
         }
+        if let Some(name) = &self.restart
+            && let Some(i) = self.configs.iter().position(|c| &c.name == name)
+            && !self.is_config_or_members_running(i)
+        {
+            self.restart = None;
+            self.run_config(i);
+        }
         if let Some(code) = finished_build
             && let Some((_, config, adapter)) = self.pending_debug.take()
         {
@@ -2142,9 +2175,18 @@ impl HutacaApp {
             }
             Action::Debug(i) => {
                 self.selected_config = i;
+                self.run_view = RunView::Debug;
+                self.run_open = true;
                 self.start_debug(i);
             }
             Action::StopConfig(i) => self.stop_config(i),
+            Action::Restart(i) => {
+                if let Some(c) = self.configs.get(i) {
+                    self.restart = Some(c.name.clone());
+                    self.selected_config = i;
+                    self.stop_config(i);
+                }
+            }
             Action::StopAll => self.stop_all(),
             Action::Continue => self.debug_continue(),
             a @ (Action::StepOver | Action::StepInto | Action::StepOut) => self.debug_step(&a),
@@ -2267,6 +2309,10 @@ impl HutacaApp {
                 self.activity = activity;
                 self.sidebar_open = true;
                 self.focus_search = activity == Activity::Search;
+            }
+            Action::ShowRunView(view) => {
+                self.run_view = view;
+                self.run_open = true;
             }
             Action::NextTab => self.switch_tab(true),
             Action::PreviousTab => self.switch_tab(false),
@@ -3045,6 +3091,10 @@ mod tests {
         app.apply(Action::ToggleSidebar);
         app.apply(Action::ShowActivity(Activity::Git));
         assert!(app.sidebar_open && app.activity == Activity::Git);
+        app.run_open = false;
+        app.apply(Action::ShowRunView(RunView::Debug));
+        assert!(app.run_open && app.run_view == RunView::Debug, "the run panel on the right");
+        assert!(app.sidebar_open, "and the side bar on the left stays");
     }
 
     #[test]

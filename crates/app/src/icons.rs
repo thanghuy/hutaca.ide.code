@@ -13,6 +13,8 @@ pub enum Icon {
     Files,
     Search,
     RunPanel,
+    /// A bug: the debug view.
+    Bug,
     Git,
     Continue,
     StepOver,
@@ -50,6 +52,23 @@ pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
         }
         Icon::Stop => {
             painter.rect_filled(Rect::from_center_size(c, Vec2::splat(s * 0.46)), 2.0, color);
+        }
+        Icon::Bug => {
+            // On a 24-unit grid, as the mock-up's icon.
+            let p = |x: f32, y: f32| pos2(c.x + (x - 12.0) / 24.0 * s, c.y + (y - 12.0) / 24.0 * s);
+            let body = Rect::from_min_max(p(7.5, 7.5), p(16.5, 20.0));
+            painter.rect_stroke(body, s * 0.2, stroke, egui::StrokeKind::Middle);
+            for (a, b) in [
+                ((12.0, 7.5), (12.0, 4.5)),
+                ((7.5, 12.5), (3.5, 12.5)),
+                ((16.5, 12.5), (20.5, 12.5)),
+                ((7.8, 17.0), (4.5, 19.0)),
+                ((16.2, 17.0), (19.5, 19.0)),
+                ((8.5, 8.5), (5.5, 5.5)),
+                ((15.5, 8.5), (18.5, 5.5)),
+            ] {
+                painter.line_segment([p(a.0, a.1), p(b.0, b.1)], stroke);
+            }
         }
         Icon::Continue => {
             painter.rect_filled(Rect::from_center_size(pos2(c.x - s * 0.26, c.y), vec2(s * 0.1, s * 0.5)), 0.0, color);

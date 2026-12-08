@@ -8,7 +8,7 @@ IDE nhẹ viết bằng Rust, chỉ để **chạy và debug** web (Angular, Rea
 
 ## Tính năng
 
-- **Run & Debug**: tự nhận cấu hình từ workspace (`*.csproj` web/exe → `dotnet watch run`, `angular.json` → `ng serve --port 4200`, vite → `npm run dev`, cộng một cấu hình *Full stack* chạy cả backend và frontend). Sửa trong `.hutaca/launch.toml`.
+- **Run & Debug** (khung bên phải, có thanh icon dọc riêng: Run, Debug): tự nhận cấu hình từ workspace (`*.csproj` web/exe → `dotnet watch run`, `angular.json` → `ng serve --port 4200`, vite → `npm run dev`, cộng một cấu hình *Full stack* chạy cả backend và frontend). Sửa trong `.hutaca/launch.toml`.
   - ▶ Run: chạy lệnh, log trong tab Output, lỗi build (MSBuild, `tsc`) vào tab Problems và gạch chân trong editor.
   - ▷ Debug (F5): .NET qua **netcoredbg** (DAP), Angular/React qua **js-debug** (DAP, mở Chrome). Breakpoint (click lề trái hoặc F9), F10/F11/Shift+F11, call stack, biến (mở rộng được), Continue/Pause/Stop.
   - ■ Stop: dừng cả cây tiến trình (`dotnet watch`, `ng serve` đều sinh tiến trình con).
@@ -140,7 +140,7 @@ kind = "compound"
 members = ["OneApi", "web-admin"]
 ```
 
-Nút bánh răng trong RUN & DEBUG tạo file này từ cấu hình tự nhận.
+Nút bánh răng trong khung RUN (bên phải) tạo file này từ cấu hình tự nhận.
 
 ## Phát triển
 
