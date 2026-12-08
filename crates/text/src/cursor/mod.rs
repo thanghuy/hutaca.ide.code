@@ -18,6 +18,8 @@ mod columns;
 mod commands;
 mod editing;
 mod grapheme_table;
+mod indent;
+mod jsregex;
 mod language;
 mod moves;
 mod state;
@@ -32,7 +34,11 @@ pub use columns::{column_from_visible, next_render_tab_stop, prev_render_tab_sto
 pub use editing::{
     AutoClosingEditStrategy, AutoClosingStrategy, AutoIndent, AutoSurround, EditOperationType, MultiCursorPaste,
 };
-pub use language::{BracketPair, Brackets, IndentAction, LanguageConfig, Pair};
+pub use jsregex::{JsRegex, RegexError};
+pub use language::{
+    AutoClosingPair, BracketPair, Brackets, ConfigError, EnterAction, IndentAction, IndentRules, LanguageConfig,
+    LanguageDefinition, OnEnterRule, Pair,
+};
 pub use state::{CursorState, Selection, SelectionStartKind, TextRange};
 pub use tracker::{Stickiness, Tracked};
 pub use words::WordNavigation;
@@ -54,6 +60,8 @@ pub struct CursorConfig {
     pub cursor_limit: usize,
     pub auto_closing_brackets: AutoClosingStrategy,
     pub auto_closing_quotes: AutoClosingStrategy,
+    /// For the pairs that open a block comment (`/**` and ` */`).
+    pub auto_closing_comments: AutoClosingStrategy,
     pub auto_closing_delete: AutoClosingEditStrategy,
     pub auto_closing_overtype: AutoClosingEditStrategy,
     pub auto_surround: AutoSurround,
@@ -76,6 +84,7 @@ impl Default for CursorConfig {
             cursor_limit: 10_000,
             auto_closing_brackets: AutoClosingStrategy::LanguageDefined,
             auto_closing_quotes: AutoClosingStrategy::LanguageDefined,
+            auto_closing_comments: AutoClosingStrategy::LanguageDefined,
             auto_closing_delete: AutoClosingEditStrategy::Auto,
             auto_closing_overtype: AutoClosingEditStrategy::Auto,
             auto_surround: AutoSurround::LanguageDefined,
@@ -118,6 +127,13 @@ impl Editor {
 
     pub fn language(&self) -> &LanguageConfig {
         &self.language
+    }
+
+    /// Uses another language's brackets, pairs, Enter and indentation rules. The closing characters typed so
+    /// far are forgotten.
+    pub fn set_language(&mut self, language: LanguageConfig) {
+        self.language = language;
+        self.auto_closed.clear();
     }
 
     pub fn model(&self) -> &TextModel<Vec<Selection>> {

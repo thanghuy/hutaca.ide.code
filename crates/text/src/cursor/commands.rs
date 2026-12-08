@@ -120,6 +120,8 @@ pub(crate) enum Command {
         selection: Selection,
         open: String,
         close: String,
+        /// With nothing to put after the selection, a tracked caret where it would have gone.
+        end_id: usize,
     },
     /// Types the opening character of a pair and closes it (`TypeWithAutoClosingCommand`); afterwards the
     /// ranges of the closing character and of the whole pair.
@@ -128,6 +130,16 @@ pub(crate) enum Command {
         open: String,
         close: String,
         insert_open: bool,
+        ranges: Option<(TextRange, TextRange)>,
+    },
+    /// Re-indents the line and types a pair (`TypeWithIndentationAndAutoClosingCommand`): `indent_text`
+    /// replaces `indent_range`, then `open` and `close` go at the selection.
+    IndentAndAutoClose {
+        indent_range: TextRange,
+        indent_text: String,
+        selection: Selection,
+        open: String,
+        close: String,
         ranges: Option<(TextRange, TextRange)>,
     },
 }
@@ -156,13 +168,22 @@ impl Command {
                 *id = b.track(*selection, None);
             }
             Self::Shift(shift) => shift.edits(b),
-            Self::Surround { selection, open, close } => {
+            Self::Surround { selection, open, close, end_id } => {
                 b.edit(TextRange::empty(selection.start()), open, false);
-                b.edit(TextRange::empty(selection.end()), close, false);
+                if close.is_empty() {
+                    // VS Code makes an edit that inserts nothing there, to read where it went.
+                    *end_id = b.track(Selection::caret(selection.end()), Some(false));
+                } else {
+                    b.edit(TextRange::empty(selection.end()), close, false);
+                }
             }
             Self::AutoClose { selection, open, close, insert_open, .. } => {
                 let text = if *insert_open { format!("{open}{close}") } else { close.clone() };
                 b.edit(selection.range(), &text, false);
+            }
+            Self::IndentAndAutoClose { indent_range, indent_text, selection, open, close, .. } => {
+                b.edit(*indent_range, indent_text, false);
+                b.edit(selection.range(), &format!("{open}{close}"), false);
             }
         }
     }
@@ -180,8 +201,12 @@ impl Command {
             }
             Self::PreservingSelection { id, .. } => done.tracked(*id),
             Self::Shift(shift) => shift.cursor(done),
-            Self::Surround { close, .. } => {
-                let (first, second) = (done.inverse[0], done.inverse[1]);
+            Self::Surround { close, end_id, .. } => {
+                let first = done.inverse[0];
+                if close.is_empty() {
+                    return Selection::new(first.end, done.tracked(*end_id).active);
+                }
+                let second = done.inverse[1];
                 let end = Position::new(second.end.line, second.end.column.saturating_sub(close.len()));
                 Selection::new(first.end, end)
             }
@@ -195,6 +220,20 @@ impl Command {
                 };
                 *ranges = Some((close_range, enclosing));
                 Selection::caret(delta(r.end, 0, -(close.len() as isize)))
+            }
+            Self::IndentAndAutoClose { open, close, ranges, .. } => {
+                let (first, second) = (done.inverse[0], done.inverse[1]);
+                // `plusRange`: from the first start to the last end.
+                let start = first.start.min(second.start);
+                let end = first.end.max(second.end);
+                let close_range =
+                    TextRange { start: Position::new(start.line, end.column.saturating_sub(close.len())), end };
+                let enclosing = TextRange {
+                    start: Position::new(start.line, end.column.saturating_sub(open.len() + close.len())),
+                    end,
+                };
+                *ranges = Some((close_range, enclosing));
+                Selection::caret(delta(first.end, 0, open.len() as isize))
             }
         }
     }
@@ -256,6 +295,9 @@ pub(crate) struct Shift {
     pub selection: Selection,
     pub unshift: bool,
     pub options: IndentOptions,
+    /// For each line of the selection, what Enter at the end of the line above appends and removes, when the
+    /// line is not indented to a multiple of the indentation size (`getEnterAction`).
+    pub enter_actions: Vec<Option<(String, usize)>>,
     selection_id: usize,
     use_last_edit_range: bool,
     start_column_stays_put: bool,
@@ -263,7 +305,15 @@ pub(crate) struct Shift {
 
 impl Shift {
     pub fn new(selection: Selection, unshift: bool, options: IndentOptions) -> Self {
-        Self { selection, unshift, options, selection_id: 0, use_last_edit_range: false, start_column_stays_put: false }
+        Self {
+            selection,
+            unshift,
+            options,
+            enter_actions: Vec::new(),
+            selection_id: 0,
+            use_last_edit_range: false,
+            start_column_stays_put: false,
+        }
     }
 
     fn edits(&mut self, b: &mut Builder) {
@@ -279,7 +329,11 @@ impl Shift {
             if s.is_empty() && b.lines.get(start_line).chars().all(is_js_space) {
                 self.use_last_edit_range = true;
             }
+            // How far the line above was out of line with the indentation size.
+            let mut extra = 0;
             for line_no in start_line..=end_line {
+                let previous_extra = extra;
+                extra = 0;
                 let line = b.lines.get(line_no);
                 let indent_end = first_non_whitespace(&line);
                 if self.unshift && (line.is_empty() || indent_end == Some(0)) {
@@ -288,9 +342,27 @@ impl Shift {
                 if !indent_empty_lines && !self.unshift && line.is_empty() {
                     continue;
                 }
-                let indent_end = indent_end.unwrap_or(line.len());
-                // VS Code also looks at what Enter would do after the line above, to keep the spaces an Enter
-                // rule added; brackets only ever add a tab, which never counts.
+                let mut indent_end = indent_end.unwrap_or(line.len());
+                if line_no > 0
+                    && !visible_column(&line, indent_end, o.tab_size).is_multiple_of(o.indent_size)
+                    && let Some(Some((append, remove))) = self.enter_actions.get(line_no - start_line)
+                {
+                    // Spaces an Enter rule added (` * ` in a comment) are not part of the indentation.
+                    extra = previous_extra;
+                    for c in append.chars() {
+                        if extra >= o.indent_size || c != ' ' {
+                            break;
+                        }
+                        extra += 1;
+                    }
+                    extra = extra.saturating_sub(*remove);
+                    for _ in 0..extra {
+                        if indent_end == 0 || line.as_bytes()[indent_end - 1] != b' ' {
+                            break;
+                        }
+                        indent_end -= 1;
+                    }
+                }
                 if self.unshift && indent_end == 0 {
                     continue;
                 }

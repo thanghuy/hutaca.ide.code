@@ -12,7 +12,8 @@ use crate::{PieceTree, Position};
 use super::chars::{CharClass, left_delete_offset, next_grapheme_len};
 use super::columns::{column_from_visible, prev_render_tab_stop, visible_column};
 use super::commands::{After, Builder, Command, Done, EditOp, IndentOptions, Shift};
-use super::language::{IndentAction, is_js_space};
+use super::indent::{self, leading_whitespace};
+use super::language::{AutoClosingPair, EnterAction, IndentAction, is_js_space};
 use super::moves::{first_non_whitespace, right_position};
 use super::state::{CursorState, Lines, Selection, TextRange};
 use super::tracker::{AutoClosed, Stickiness, TrackedSelection};
@@ -120,11 +121,6 @@ fn is_quote(c: &str) -> bool {
     matches!(c, "'" | "\"" | "`")
 }
 
-/// The leading spaces and tabs of a line.
-fn leading_whitespace(line: &str) -> &str {
-    &line[..first_non_whitespace(line).unwrap_or(line.len())]
-}
-
 /// JavaScript's `substring`, which swaps its ends when they are in the wrong order.
 fn js_substring(s: &str, a: usize, b: usize) -> &str {
     &s[a.min(b)..a.max(b)]
@@ -202,11 +198,21 @@ pub(crate) struct OpResult {
     commands: Vec<Option<Command>>,
     push_before: bool,
     push_after: bool,
+    /// Closes a pair whose opening is several characters long once its last character is typed, after an undo
+    /// stop, so that undo first takes away only the closing (`typeAndAutoCloseWithUndoStop`).
+    follow_up: Option<(String, String)>,
 }
 
 impl OpResult {
     fn new(kind: EditOperationType, commands: Vec<Option<Command>>, push_before: bool, push_after: bool) -> Self {
-        Self { kind, commands, push_before, push_after }
+        Self { kind, commands, push_before, push_after, follow_up: None }
+    }
+
+    /// `typeAndAutoCloseWithUndoStop`: the commands type `ch`; then `close` goes after each cursor.
+    fn type_and_auto_close(commands: Vec<Command>, ch: &str, close: &str) -> Self {
+        let mut op = Self::all(EditOperationType::TypingOther, commands, true, true);
+        op.follow_up = Some((ch.into(), close.into()));
+        op
     }
 
     fn all(kind: EditOperationType, commands: Vec<Command>, push_before: bool, push_after: bool) -> Self {
@@ -362,15 +368,17 @@ impl Editor {
 
     /// `_executeEditOperation`.
     fn execute_op(&mut self, op: OpResult) {
-        let OpResult { kind, mut commands, push_before, push_after } = op;
+        let OpResult { kind, mut commands, push_before, push_after, follow_up } = op;
         if push_before {
             self.model.push_stack_element();
         }
-        if let Some((selections, _)) = self.execute_commands(&mut commands) {
+        let done = self.execute_commands(&mut commands).is_some_and(|(selections, _)| {
             self.set_states_unchecked(selections.into_iter().map(CursorState::from_selection).collect());
             let (mut characters, mut enclosing) = (Vec::new(), Vec::new());
             for command in commands.iter().flatten() {
-                if let Command::AutoClose { ranges: Some((c, e)), .. } = command {
+                if let Command::AutoClose { ranges: Some((c, e)), .. }
+                | Command::IndentAndAutoClose { ranges: Some((c, e)), .. } = command
+                {
                     characters.push(*c);
                     enclosing.push(*e);
                 }
@@ -379,9 +387,35 @@ impl Editor {
                 self.auto_closed.push(AutoClosed::new(self.model.tree(), &characters, &enclosing));
             }
             self.prev_edit = kind;
-        }
+            true
+        });
         if push_after {
             self.model.push_stack_element();
+        }
+        if done && let Some((ch, close)) = follow_up {
+            // The model's version moved by exactly the edits just made, so only the cursors are checked.
+            let selections = self.selections();
+            let lines = self.lines();
+            let units = ch.encode_utf16().count();
+            let can_close = selections.len() == commands.len()
+                && selections.iter().all(|s| {
+                    let p = s.active;
+                    let line = lines.get(p.line);
+                    s.is_empty() && line[..p.column].encode_utf16().count() >= units && line[..p.column].ends_with(&ch)
+                });
+            if can_close {
+                let commands = selections
+                    .into_iter()
+                    .map(|selection| Command::AutoClose {
+                        selection,
+                        open: ch.clone(),
+                        close: close.clone(),
+                        insert_open: false,
+                        ranges: None,
+                    })
+                    .collect();
+                self.execute_op(OpResult::all(EditOperationType::TypingOther, commands, false, false));
+            }
         }
     }
 
@@ -406,14 +440,17 @@ impl Editor {
         self.validate_auto_closed();
     }
 
-    /// `typeWithInterceptors`. VS Code's automatic indentation of typed text needs indentation rules, which
-    /// plain text has none of.
+    /// `typeWithInterceptors`: Enter, re-indenting a line the language says ends a block, typing over a closing
+    /// character, closing a pair, surrounding a selection, re-indenting a closing bracket, or plain typing.
     fn type_with_interceptors(&self, ch: &str) -> OpResult {
         let selections = self.selections();
         if ch == "\n" {
             let lines = self.lines();
             let commands = selections.iter().map(|s| self.enter_command(&lines, s.range(), false)).collect();
             return OpResult::all(EditOperationType::TypingOther, commands, true, false);
+        }
+        if let Some(op) = self.auto_indent_op(&selections, ch) {
+            return op;
         }
         if self.is_auto_closing_overtype(&selections, ch) {
             let commands = selections
@@ -428,6 +465,10 @@ impl Editor {
             return OpResult::all(EditOperationType::TypingOther, commands, push, false);
         }
         if let Some((open, close)) = self.auto_closing_pair(&selections, ch) {
+            if open.len() > ch.len() {
+                let commands = selections.iter().map(|s| Command::typing(s.range(), ch, false)).collect();
+                return OpResult::type_and_auto_close(commands, ch, &close);
+            }
             let commands = selections
                 .iter()
                 .map(|&selection| Command::AutoClose {
@@ -438,14 +479,13 @@ impl Editor {
                     ranges: None,
                 })
                 .collect();
-            debug_assert_eq!(open, ch, "only pairs of one character open as they are typed");
             return OpResult::all(EditOperationType::TypingOther, commands, true, false);
         }
         if self.is_surround_selection(&selections, ch) {
             let close = self.language.surrounding_close(ch).expect("a surrounding pair").to_string();
             let commands = selections
                 .iter()
-                .map(|&selection| Command::Surround { selection, open: ch.into(), close: close.clone() })
+                .map(|&selection| Command::Surround { selection, open: ch.into(), close: close.clone(), end_id: 0 })
                 .collect();
             return OpResult::all(EditOperationType::Other, commands, true, true);
         }
@@ -457,6 +497,74 @@ impl Editor {
         OpResult::all(kind, commands, push_between(self.prev_edit, kind), false)
     }
 
+    /// `AutoIndentOperation`: with the indentation rules (`Full`), a character that makes the line one indented
+    /// less, or that opens a block on the line after one indented only for it, re-indents the line.
+    fn auto_indent_op(&self, selections: &[Selection], ch: &str) -> Option<OpResult> {
+        if self.config.auto_indent < AutoIndent::Full {
+            return None;
+        }
+        let rules = self.language.indent_rules.as_ref()?;
+        let o = self.indent_options();
+        let lines = self.lines();
+        let get = |n: usize| lines.get(n - 1);
+        let opens_pair = ch.chars().last().is_some_and(|c| self.language.pairs_open_by_end(c).next().is_some())
+            && ch.chars().count() == 1;
+        let mut indentations = Vec::with_capacity(selections.len());
+        for s in selections {
+            let (start, end) = (s.start(), s.end());
+            let after_at = if s.is_empty() { start } else { end };
+            let before = &lines.get(start.line)[..start.column];
+            let after_line = lines.get(after_at.line);
+            let after = &after_line[after_at.column..];
+            let actual =
+                indent::indent_for_type(rules, &o, &get, start.line + 1, s.is_empty(), before, after, ch, opens_pair)?;
+            if actual == o.normalize(&Self::indentation_at(&lines, start)) {
+                return None;
+            }
+            indentations.push(actual);
+        }
+        let pair = self.auto_closing_pair(selections, ch);
+        let with_undo_stop = pair.as_ref().is_some_and(|(open, _)| open.len() > ch.len());
+        // `_getEditFromIndentationAndSelection`.
+        let edit = |s: &Selection, indentation: &str, with_ch: bool| {
+            let start = s.start();
+            let line = lines.get(start.line);
+            let mut text = o.normalize(indentation);
+            if let Some(first) = first_non_whitespace(&line) {
+                text.push_str(js_substring(&line, first, start.column));
+            }
+            if with_ch {
+                text.push_str(ch);
+            }
+            (TextRange { start: Position::new(start.line, 0), end: s.end() }, text)
+        };
+        let commands: Vec<Command> = selections
+            .iter()
+            .zip(&indentations)
+            .map(|(s, indentation)| match &pair {
+                Some((_, close)) if !with_undo_stop => {
+                    let (indent_range, indent_text) = edit(s, indentation, false);
+                    Command::IndentAndAutoClose {
+                        indent_range,
+                        indent_text,
+                        selection: *s,
+                        open: ch.into(),
+                        close: close.clone(),
+                        ranges: None,
+                    }
+                }
+                _ => {
+                    let (range, text) = edit(s, indentation, true);
+                    Command::typing(range, text, false)
+                }
+            })
+            .collect();
+        if let Some((_, close)) = pair.filter(|_| with_undo_stop) {
+            return Some(OpResult::type_and_auto_close(commands, ch, &close));
+        }
+        Some(OpResult::all(EditOperationType::TypingOther, commands, true, false))
+    }
+
     /// The indentation at a position: the line's leading white space up to it (`getIndentationAtPosition`).
     fn indentation_at(lines: &Lines, p: Position) -> String {
         let line = lines.get(p.line);
@@ -464,16 +572,35 @@ impl Editor {
         lead[..lead.len().min(p.column)].to_string()
     }
 
-    /// What Enter does at `range` (`getEnterAction`): the action, the indentation and the text to add to it.
-    fn enter_action(&self, lines: &Lines, range: TextRange) -> Option<(IndentAction, String, String)> {
+    /// What Enter does at `range` (`getEnterAction`): the language's answer, with the indentation of the line
+    /// (less what the rule removes) and the text to add to it (a tab for an indent).
+    pub(crate) fn enter_action(
+        &self,
+        lines: &Lines,
+        range: TextRange,
+    ) -> Option<(IndentAction, String, String, usize)> {
         if self.config.auto_indent < AutoIndent::Brackets {
             return None;
         }
         let start_line = lines.get(range.start.line);
-        let end_line = lines.get(range.end.line);
-        let action = self.language.on_enter(&start_line[..range.start.column], &end_line[range.end.column..])?;
-        let append = if matches!(action, IndentAction::Indent | IndentAction::IndentOutdent) { "\t" } else { "" };
-        Some((action, Self::indentation_at(lines, range.start), append.into()))
+        let after_at = if range.is_empty() { range.start } else { range.end };
+        let after_line = lines.get(after_at.line);
+        let previous = if range.start.line == 0 { String::new() } else { lines.get(range.start.line - 1) };
+        let EnterAction { indent, append_text, remove_text } = self.language.on_enter(
+            self.config.auto_indent >= AutoIndent::Advanced,
+            &previous,
+            &start_line[..range.start.column],
+            &after_line[after_at.column..],
+        )?;
+        let append = match append_text {
+            None if matches!(indent, IndentAction::Indent | IndentAction::IndentOutdent) => "\t".to_string(),
+            None => String::new(),
+            Some(text) if indent == IndentAction::Indent => format!("\t{text}"),
+            Some(text) => text,
+        };
+        let mut indentation = Self::indentation_at(lines, range.start);
+        indentation.truncate(indentation.len().saturating_sub(remove_text));
+        Some((indent, indentation, append, remove_text))
     }
 
     /// `EnterOperation._enter`.
@@ -483,7 +610,7 @@ impl Editor {
             return Command::typing(range, "\n", keep_position);
         }
         if self.config.auto_indent != AutoIndent::Keep
-            && let Some((action, indentation, append)) = self.enter_action(lines, range)
+            && let Some((action, indentation, append, _)) = self.enter_action(lines, range)
         {
             match action {
                 IndentAction::None | IndentAction::Indent => {
@@ -505,13 +632,51 @@ impl Editor {
                     return Command::Replace { range, text, auto_whitespace: true, after };
                 }
                 IndentAction::Outdent => {
-                    let actual = o.unshift_indent(&indentation, indentation.len());
+                    let actual = indent::unshift(&o, &indentation);
                     return Command::typing(range, format!("\n{}", o.normalize(&(actual + &append))), keep_position);
                 }
             }
         }
-        // With indentation rules, VS Code would work out the indentation of the new line here.
         let indentation = Self::indentation_at(lines, range.start);
+        if self.config.auto_indent >= AutoIndent::Full
+            && let Some(rules) = &self.language.indent_rules
+        {
+            // `getIndentForEnter`: the new line's indentation from the rules, with what follows the cursor
+            // moved to it without its own indentation.
+            let get = |n: usize| lines.get(n - 1);
+            let start_line = lines.get(range.start.line);
+            let after_at = if range.is_empty() { range.start } else { range.end };
+            let after_line = lines.get(after_at.line);
+            let after_enter = indent::indent_for_enter(
+                rules,
+                &o,
+                &get,
+                range.start.line + 1,
+                &start_line[..range.start.column],
+                &after_line[after_at.column..],
+            );
+            let end = range.end;
+            let end_line = lines.get(end.line);
+            let mut old_end_visible = visible_column(&end_line, end.column, self.config.tab_size);
+            let first = first_non_whitespace(&end_line);
+            let new_end = match first {
+                Some(f) => Position::new(end.line, end.column.max(f)),
+                None => Position::new(end.line, end_line.len()),
+            };
+            let range = TextRange { start: range.start, end: new_end };
+            let text = format!("\n{}", o.normalize(&after_enter));
+            if keep_position {
+                return Command::Replace { range, text, auto_whitespace: true, after: After::Start };
+            }
+            let mut offset = 0isize;
+            if first.is_some_and(|f| end.column <= f) {
+                if !self.config.insert_spaces {
+                    old_end_visible = old_end_visible.div_ceil(self.config.indent_size);
+                }
+                offset = (old_end_visible as isize + 1 - (text.len() as isize - 1) - 1).min(0);
+            }
+            return Command::Replace { range, text, auto_whitespace: true, after: After::Offset(0, offset) };
+        }
         Command::typing(range, format!("\n{}", o.normalize(&indentation)), keep_position)
     }
 
@@ -541,75 +706,116 @@ impl Editor {
         })
     }
 
-    fn should_auto_close_before(&self, strategy: AutoClosingStrategy, quote: bool, c: char) -> bool {
+    /// `_getShouldAutoClose`: `set` is the language's `autoCloseBefore` for the kind of pair.
+    fn should_auto_close_before(strategy: AutoClosingStrategy, set: &str, c: char) -> bool {
         match strategy {
             AutoClosingStrategy::Always => true,
             AutoClosingStrategy::Never => false,
-            AutoClosingStrategy::BeforeWhitespace => c == ' ' || c == '\t',
-            AutoClosingStrategy::LanguageDefined => {
-                let set = if quote {
-                    &self.language.auto_close_before_quote
-                } else {
-                    &self.language.auto_close_before_bracket
-                };
-                set.contains(c)
-            }
+            AutoClosingStrategy::BeforeWhitespace => c == ' ' || c == '\t' || c == '\n',
+            AutoClosingStrategy::LanguageDefined => set.contains(c),
         }
     }
 
-    /// The pair typing `ch` opens and closes, if it should be closed here at every cursor
-    /// (`AutoClosingOpenCharTypeOperation.getAutoClosingPair`).
-    fn auto_closing_pair(&self, selections: &[Selection], ch: &str) -> Option<(String, String)> {
-        if selections.iter().any(|s| !s.is_empty()) {
+    /// `_findAutoClosingPairOpen`: the longest pair whose opening ends with what is typed at every cursor.
+    fn find_auto_closing_pair_open(
+        &self,
+        lines: &Lines,
+        selections: &[Selection],
+        ch: &str,
+    ) -> Option<&AutoClosingPair> {
+        let last = ch.chars().last()?;
+        if ch.chars().count() != 1 {
             return None;
         }
-        let last = ch.chars().last()?;
-        let lines = self.lines();
-        // `_findAutoClosingPairOpen`: the longest pair whose opening ends with what is typed.
-        let mut pair: Option<&super::language::Pair> = None;
+        let mut pair: Option<&AutoClosingPair> = None;
         for candidate in self.language.pairs_open_by_end(last) {
-            if pair.is_some_and(|p| candidate.open.len() <= p.open.len()) {
+            if pair.is_some_and(|p| candidate.open.encode_utf16().count() <= p.open.encode_utf16().count()) {
                 continue;
             }
             let matches = selections.iter().all(|s| {
                 let p = s.active;
                 let line = lines.get(p.line);
-                let need = candidate.open.strip_suffix(ch);
-                need.is_some_and(|need| line[..p.column].ends_with(need))
+                let before = &line[..p.column];
+                let Some(need) = candidate.open.strip_suffix(ch) else { return false };
+                if !before.ends_with(need) {
+                    return false;
+                }
+                candidate.before_text.as_ref().is_none_or(|r| r.test(&format!("{before}{ch}")))
             });
             if matches {
                 pair = Some(candidate);
             }
         }
-        let pair = pair?;
+        pair
+    }
+
+    /// `_findContainedAutoClosingPair`: a shorter pair inside a longer one, `(` `)` in `(*` `*)`.
+    fn contained_pair(&self, pair: &AutoClosingPair) -> Option<&AutoClosingPair> {
+        if pair.open.encode_utf16().count() <= 1 {
+            return None;
+        }
+        let last = pair.close.chars().last()?;
+        let mut out: Option<&AutoClosingPair> = None;
+        for candidate in self.language.pairs_close_by_end(last) {
+            if candidate.open != pair.open
+                && pair.open.contains(candidate.open.as_str())
+                && pair.close.ends_with(candidate.close.as_str())
+                && out.is_none_or(|r| candidate.open.len() > r.open.len())
+            {
+                out = Some(candidate);
+            }
+        }
+        out
+    }
+
+    /// The pair typing `ch` opens and what to close it with, if it should be closed here at every cursor
+    /// (`AutoClosingOpenCharTypeOperation.getAutoClosingPair`).
+    fn auto_closing_pair(&self, selections: &[Selection], ch: &str) -> Option<(String, String)> {
+        if selections.iter().any(|s| !s.is_empty()) {
+            return None;
+        }
+        let lines = self.lines();
+        let pair = self.find_auto_closing_pair_open(&lines, selections, ch)?;
         let quote = is_quote(ch);
-        let (strategy, check_balance) =
-            if quote { (self.config.auto_closing_quotes, false) } else { (self.config.auto_closing_brackets, true) };
+        let c = &self.config;
+        let for_comments =
+            !quote && self.language.block_comment_start.as_ref().is_some_and(|s| pair.open.contains(s.as_str()));
+        let (strategy, set, check_balance) = if quote {
+            (c.auto_closing_quotes, &self.language.auto_close_before_quote, false)
+        } else if for_comments {
+            (c.auto_closing_comments, &self.language.auto_close_before_bracket, false)
+        } else {
+            (c.auto_closing_brackets, &self.language.auto_close_before_bracket, true)
+        };
         if strategy == AutoClosingStrategy::Never {
             return None;
         }
-        let brackets = check_balance.then(|| self.language.bracket_tree(self.model.tree()));
-        let kind = self.language.brackets.iter().position(|b| b.open == pair.open);
+        let contained_close = self.contained_pair(pair).map_or("", |p| p.close.as_str());
+        let mut contained_present = true;
+        let brackets = (check_balance && strategy != AutoClosingStrategy::Always)
+            .then(|| self.language.bracket_tree(self.model.tree()));
         for s in selections {
             let p = s.active;
             let line = lines.get(p.line);
             let (before, after) = line.split_at(p.column);
+            if !after.starts_with(contained_close) {
+                contained_present = false;
+            }
             if let Some(next) = after.chars().next() {
                 // `_isBeforeClosingBrace`.
                 let before_open = self.language.pairs_open_by_start(next).any(|x| after.starts_with(x.open.as_str()));
                 let before_close =
                     self.language.pairs_close_by_start(next).any(|x| after.starts_with(x.close.as_str()));
-                if !(!before_open && before_close) && !self.should_auto_close_before(strategy, quote, next) {
+                if !(!before_open && before_close) && !Self::should_auto_close_before(strategy, set, next) {
                     return None;
                 }
             }
-            if let (Some(brackets), Some(kind)) = (&brackets, kind)
-                && strategy != AutoClosingStrategy::Always
-                && brackets.has_unmatched_close_after(kind, self.model.tree().offset_at(p))
+            if let Some(brackets) = &brackets
+                && brackets.has_unmatched_close_after(&self.language, &pair.open, self.model.tree().offset_at(p))
             {
                 return None;
             }
-            if pair.open.chars().count() == 1
+            if pair.open.encode_utf16().count() == 1
                 && (ch == "'" || ch == "\"")
                 && strategy != AutoClosingStrategy::Always
                 && let Some(c) = before.chars().last()
@@ -618,7 +824,12 @@ impl Editor {
                 return None;
             }
         }
-        Some((pair.open.clone(), pair.close.clone()))
+        let close = if contained_present {
+            pair.close[..pair.close.len() - contained_close.len()].to_string()
+        } else {
+            pair.close.clone()
+        };
+        Some((pair.open.clone(), close))
     }
 
     /// `SurroundSelectionOperation._isSurroundSelectionType`.
@@ -667,17 +878,27 @@ impl Editor {
         let p = s.active;
         let lines = self.lines();
         let line = lines.get(p.line);
-        // `BracketElectricCharacterSupport.onElectricCharacter`: the typed bracket is the last one before the
-        // cursor; it must close something and have only white space before it.
-        let kind = self.language.brackets.iter().position(|b| b.close == ch)?;
-        if !line[..p.column].chars().all(is_js_space) {
+        // `BracketElectricCharacterSupport.onElectricCharacter`: the last bracket of the line up to the cursor
+        // and the typed character must close something and have only white space before it.
+        let typed = format!("{}{ch}", &line[..p.column]);
+        let bracket = self
+            .language
+            .brackets
+            .iter()
+            .flat_map(|b| [b.open.as_str(), b.close.as_str()])
+            .filter(|t| typed.ends_with(t))
+            .max_by_key(|t| t.len())?;
+        if self.language.is_open_bracket(bracket) {
+            return None;
+        }
+        if !typed[..typed.len() - bracket.len()].chars().all(is_js_space) {
             return None;
         }
         // VS Code looks for the bracket in the whole line, so a later one on the line counts.
-        let column = format!("{line}{ch}").rfind(ch).expect("just added");
+        let column = format!("{line}{ch}").rfind(bracket).expect("just added");
         let tree = self.model.tree();
         let at = tree.offset_at(Position::new(p.line, column));
-        let open = self.language.bracket_tree(tree).matching_open(kind, at)?;
+        let open = self.language.bracket_tree(tree).matching_open(&self.language, bracket, at)?;
         let open_line = tree.position_at(open.start).line;
         if open_line == p.line {
             return None;
@@ -720,7 +941,7 @@ impl Editor {
                 {
                     return Some(self.jump_to_next_indent(&lines, s, false));
                 }
-                Some(Command::Shift(Shift::new(s, false, o)))
+                Some(Command::Shift(self.shift(&lines, s, false)))
             })
             .collect();
         self.model.push_stack_element();
@@ -730,19 +951,60 @@ impl Editor {
 
     /// Shift+Tab: the selected lines one indentation step less.
     pub fn outdent(&mut self) {
-        let o = self.indent_options();
-        let commands = self.selections().into_iter().map(|s| Some(Command::Shift(Shift::new(s, true, o)))).collect();
+        let lines = self.lines();
+        let commands =
+            self.selections().into_iter().map(|s| Some(Command::Shift(self.shift(&lines, s, true)))).collect();
         self.model.push_stack_element();
         self.execute_plain(commands);
         self.model.push_stack_element();
     }
 
-    /// `TabOperation._goodIndentForLine`: what Enter at the end of the last non-blank line above would indent to.
+    /// A shift command, with what Enter adds after each line above the selection's lines (`ShiftCommand`).
+    fn shift(&self, lines: &Lines, s: Selection, unshift: bool) -> Shift {
+        let mut shift = Shift::new(s, unshift, self.indent_options());
+        if self.config.use_tab_stops {
+            let start = s.start().line;
+            let end = if s.end().column == 0 && s.end().line != start { s.end().line - 1 } else { s.end().line };
+            shift.enter_actions = (start..=end)
+                .map(|line| {
+                    if line == 0 {
+                        return None;
+                    }
+                    let end = Position::new(line - 1, lines.max_column(line - 1));
+                    self.enter_action(lines, TextRange::empty(end)).map(|(_, _, append, remove)| (append, remove))
+                })
+                .collect();
+        }
+        shift
+    }
+
+    /// `TabOperation._goodIndentForLine`: what the indentation rules say the line inherits, or else what Enter
+    /// at the end of the last non-blank line above would indent to.
     fn good_indent_for_line(&self, lines: &Lines, line_no: usize) -> Option<String> {
-        let above = (0..line_no).rev().find(|&l| lines.get(l).contains(|c| c != ' ' && c != '\t'))?;
-        let end = Position::new(above, lines.max_column(above));
-        let (_, indentation, append) = self.enter_action(lines, TextRange::empty(end))?;
-        let indentation = indentation + &append;
+        let o = self.indent_options();
+        let inherited = match (&self.language.indent_rules, self.config.auto_indent >= AutoIndent::Full) {
+            (Some(rules), true) => {
+                let get = |n: usize| lines.get(n - 1);
+                indent::inherit_indent_for_line(rules, &get, line_no + 1, false)
+            }
+            _ => None,
+        };
+        let indentation = if let Some(inherited) = inherited {
+            if inherited.indent {
+                o.normalize(&indent::shift(&o, &inherited.indentation))
+            } else {
+                inherited.indentation
+            }
+        } else if line_no > 0 {
+            let above = (0..line_no).rev().find(|&l| lines.get(l).contains(|c| c != ' ' && c != '\t'))?;
+            let end = Position::new(above, lines.max_column(above));
+            match self.enter_action(lines, TextRange::empty(end)) {
+                Some((_, indentation, append, _)) => indentation + &append,
+                None => String::new(),
+            }
+        } else {
+            String::new()
+        };
         (!indentation.is_empty()).then_some(indentation)
     }
 
