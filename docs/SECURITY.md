@@ -57,23 +57,15 @@ Kết quả thử ở mạng có Skyhigh/Trellix (bản 0.1.2): **MSI tải về
 | OK | Quyền chạy | Không cần admin; bộ cài mặc định cài cho người dùng hiện tại (`PrivilegesRequired=lowest`). |
 | OK | Thư viện Rust | `cargo audit`: 411 crate, **không có lỗ hổng đã biết**; 3 cảnh báo "unmaintained" (`zbus_names`, `zvariant`, `zvariant_derive`, chỉ dùng trên Linux qua `rfd`). |
 
-## 3. Pipeline kiểm tra bảo mật
+## 3. Kiểm tra bảo mật
 
-`.github/workflows/security.yml` chạy mỗi lần push lên `main`, mỗi pull request, và thứ Hai hằng tuần (lỗ hổng mới được công bố cho code không đổi):
+Không còn pipeline bảo mật riêng: CI chỉ giữ unit test (`ci.yml`) và build bản phát hành (`release.yml`). Muốn kiểm tra thì chạy tay:
 
-| Job | Kiểm tra | Fail khi |
-|---|---|---|
-| `cargo-audit` | Lỗ hổng đã biết trong thư viện Rust (RustSec) | Có lỗ hổng (unmaintained chỉ cảnh báo) |
-| `dependency-review` | Thư viện mới mà pull request thêm vào | Có lỗ hổng từ mức *moderate* trở lên |
-| `codeql` | Phân tích tĩnh code Rust và các workflow (GitHub CodeQL) | Kết quả ở tab **Security → Code scanning** |
-| `secrets` | Mật khẩu, token, khóa lỡ commit, cả lịch sử (gitleaks) | Tìm thấy secret |
-| `workflows` | Lỗi cấu hình GitHub Actions: template injection, lộ token, quyền quá rộng (zizmor) | Kết quả ở tab Security |
-| `defender` | Build `hutaca.exe` + bộ cài như bản release, kiểm tra thông tin phiên bản, rồi **quét bằng Microsoft Defender** (bật lại cloud protection, gỡ exclusion của runner) | Defender gắn cờ một file |
-| `msi` | Build thử bộ cài MSI bằng wixl | `packaging/windows/hutaca.wxs` hỏng |
+- `cargo audit`: lỗ hổng đã biết trong thư viện Rust (RustSec).
+- `release.yml` vẫn quét Microsoft Defender trước khi phát hành, và nếu có secret `VIRUSTOTAL_API_KEY` thì gửi mọi file lên VirusTotal (~70 engine; link báo cáo trong log).
+- Dependabot (`.github/dependabot.yml`) vẫn mở PR cập nhật thư viện Rust và GitHub Actions mỗi tuần.
 
-`release.yml` cũng quét Defender trước khi phát hành, và nếu có secret `VIRUSTOTAL_API_KEY` thì gửi mọi file lên VirusTotal (~70 engine; link báo cáo trong log). Dependabot (`.github/dependabot.yml`) mở PR cập nhật thư viện Rust và GitHub Actions mỗi tuần.
-
-Khi job `defender` fail: xem tên mối đe dọa trong log. Nếu là false positive (thường có đuôi `!ml`), gửi file cho Microsoft (mục 5), đừng tìm cách "né" antivirus (đổi packer, mã hóa chuỗi…): làm thế còn bị chặn nặng hơn.
+Khi Defender gắn cờ một file: xem tên mối đe dọa trong log. Nếu là false positive (thường có đuôi `!ml`), gửi file cho Microsoft (mục 5), đừng tìm cách "né" antivirus (đổi packer, mã hóa chuỗi…): làm thế còn bị chặn nặng hơn.
 
 ## 4. Ký số: việc cần làm để dùng được trong mạng bảo mật cao
 
@@ -153,7 +145,7 @@ Sau khi ký: SmartScreen cần thời gian (vài trăm lượt tải) để tíc
 - [ ] Workspace Trust: chưa chạy `tsc`, language server, debugger trong `node_modules` của thư mục, chưa cho Run, cho tới khi người dùng tin cậy thư mục.
 - [x] Bộ cài MSI bên cạnh Inno (`packaging/windows/hutaca.wxs`, build bằng wixl).
 - [ ] Ký luôn `install-debuggers.ps1` (cho máy đặt PowerShell `AllSigned`) và trình gỡ cài đặt.
-- [ ] Ghim GitHub Actions theo commit SHA (zizmor sẽ nhắc); Dependabot giữ chúng mới.
+- [ ] Ghim GitHub Actions theo commit SHA; Dependabot giữ chúng mới.
 - [ ] macOS: ký và notarize bằng Apple Developer ID (99 USD/năm) để Gatekeeper không chặn.
 
 ## Báo lỗ hổng
