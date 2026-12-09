@@ -27,7 +27,9 @@ eframe = { version = "0.38", default-features = false, features = ["glow", "defa
 egui = "0.38"
 rfd = "0.17"
 
-[target.'cfg(windows)'.build-dependencies]
+# The target, not the build machine, decides (build.rs): a Windows exe built
+# on Linux or macOS gets its icon and manifest too.
+[build-dependencies]
 winresource = "0.1"
 
 [dev-dependencies]
