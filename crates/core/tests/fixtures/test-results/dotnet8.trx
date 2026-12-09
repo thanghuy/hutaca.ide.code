@@ -1,0 +1,142 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TestRun id="029f7af7-330b-4694-8558-a38c4f076a25" name="@vm 2026-12-08 14:12:46" xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
+  <Times creation="2026-12-08T14:12:46.7366881+00:00" queuing="2026-12-08T14:12:46.7366881+00:00" start="2026-12-08T14:12:45.4796601+00:00" finish="2026-12-08T14:12:46.7482216+00:00" />
+  <TestSettings name="default" id="fcbc5019-e45c-4f17-a2d0-ab47d16880ca">
+    <Deployment runDeploymentRoot="_vm_2026-12-08_14_12_46" />
+  </TestSettings>
+  <Results>
+    <UnitTestResult executionId="ddcd1d09-8d59-4f3e-8a23-bc210390fb17" testId="71f05944-9a44-aa84-b277-e04e9e6eebb6" testName="Fx.Tests.MathTests.Fails_on_purpose" computerName="vm" duration="00:00:00.0277586" startTime="2026-12-08T14:12:46.5695749+00:00" endTime="2026-12-08T14:12:46.5695754+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="ddcd1d09-8d59-4f3e-8a23-bc210390fb17">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Values differ
+Expected: 4
+Actual:   3</Message>
+          <StackTrace>   at Fx.Tests.MathTests.Fails_on_purpose() in /work/cs/MathTests.cs:line 13
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="6e782a9c-d71b-4dd9-a027-25a063ececfa" testId="6caecaa2-ac15-a3b6-ceb4-d619331c0ca8" testName="Throws with a message" computerName="vm" duration="00:00:00.0003238" startTime="2026-12-08T14:12:46.5773068+00:00" endTime="2026-12-08T14:12:46.5773069+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="6e782a9c-d71b-4dd9-a027-25a063ececfa">
+      <Output>
+        <ErrorInfo>
+          <Message>System.InvalidOperationException : boom</Message>
+          <StackTrace>   at Fx.Tests.MathTests.Throws() in /work/cs/MathTests.cs:line 28
+   at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="dfed762a-057b-4635-93cd-9ca555bcb5b1" testId="be5e736c-55b0-b0d9-ffa0-4866129bffdf" testName="Fx.Tests.MathTests.Sums(a: 2, b: 2, sum: 5)" computerName="vm" duration="00:00:00.0007416" startTime="2026-12-08T14:12:46.5755141+00:00" endTime="2026-12-08T14:12:46.5755143+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Failed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="dfed762a-057b-4635-93cd-9ca555bcb5b1">
+      <Output>
+        <ErrorInfo>
+          <Message>Assert.Equal() Failure: Values differ
+Expected: 5
+Actual:   4</Message>
+          <StackTrace>   at Fx.Tests.MathTests.Sums(Int32 a, Int32 b, Int32 sum) in /work/cs/MathTests.cs:line 21
+   at InvokeStub_MathTests.Sums(Object, Span`1)
+   at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="a5f9ba98-c4af-4382-a71f-b5d8631bad44" testId="8273ca11-38d2-9dfc-9a46-4d221fddf64a" testName="Fx.Tests.MathTests+Nested.Inner" computerName="vm" duration="00:00:00.0064579" startTime="2026-12-08T14:12:46.5290195+00:00" endTime="2026-12-08T14:12:46.5290504+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="a5f9ba98-c4af-4382-a71f-b5d8631bad44" />
+    <UnitTestResult executionId="6cb1bfb4-86c8-4ba1-8d49-d71aadea60a1" testId="3500ed20-c5ce-c0b8-a3d0-3e82b313c036" testName="Fx.Tests.MathTests.Skipped" computerName="vm" duration="00:00:00.0010000" startTime="2026-12-08T14:12:46.5768589+00:00" endTime="2026-12-08T14:12:46.5768591+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="NotExecuted" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="6cb1bfb4-86c8-4ba1-8d49-d71aadea60a1">
+      <Output>
+        <ErrorInfo>
+          <Message>not today</Message>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+    <UnitTestResult executionId="c3d6e4ad-1ce7-4bb3-a797-c40f7e15f5e2" testId="70fc282b-beb8-2bc5-5ea3-bd2d910c7d9f" testName="Fx.Tests.MathTests.Sums(a: 1, b: 1, sum: 2)" computerName="vm" duration="00:00:00.0002458" startTime="2026-12-08T14:12:46.5742372+00:00" endTime="2026-12-08T14:12:46.5742374+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="c3d6e4ad-1ce7-4bb3-a797-c40f7e15f5e2" />
+    <UnitTestResult executionId="59158a8f-9fa2-44e9-852b-9ff3e94eeaf3" testId="b3119063-4ae7-5d09-ee14-cc827db3030a" testName="Fx.Tests.MathTests.Adds" computerName="vm" duration="00:00:00.0002331" startTime="2026-12-08T14:12:46.5756124+00:00" endTime="2026-12-08T14:12:46.5756126+00:00" testType="13cdc9d9-ddb5-4fa4-a97d-d965ccfc6d4b" outcome="Passed" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" relativeResultsDirectory="59158a8f-9fa2-44e9-852b-9ff3e94eeaf3" />
+  </Results>
+  <TestDefinitions>
+    <UnitTest name="Fx.Tests.MathTests.Sums(a: 2, b: 2, sum: 5)" storage="/work/cs/bin/debug/net8.0/fx.tests.dll" id="be5e736c-55b0-b0d9-ffa0-4866129bffdf">
+      <Execution id="dfed762a-057b-4635-93cd-9ca555bcb5b1" />
+      <TestMethod codeBase="/work/cs/bin/Debug/net8.0/Fx.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Fx.Tests.MathTests" name="Sums" />
+    </UnitTest>
+    <UnitTest name="Fx.Tests.MathTests+Nested.Inner" storage="/work/cs/bin/debug/net8.0/fx.tests.dll" id="8273ca11-38d2-9dfc-9a46-4d221fddf64a">
+      <Execution id="a5f9ba98-c4af-4382-a71f-b5d8631bad44" />
+      <TestMethod codeBase="/work/cs/bin/Debug/net8.0/Fx.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Fx.Tests.MathTests+Nested" name="Inner" />
+    </UnitTest>
+    <UnitTest name="Fx.Tests.MathTests.Adds" storage="/work/cs/bin/debug/net8.0/fx.tests.dll" id="b3119063-4ae7-5d09-ee14-cc827db3030a">
+      <Execution id="59158a8f-9fa2-44e9-852b-9ff3e94eeaf3" />
+      <TestMethod codeBase="/work/cs/bin/Debug/net8.0/Fx.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Fx.Tests.MathTests" name="Adds" />
+    </UnitTest>
+    <UnitTest name="Fx.Tests.MathTests.Skipped" storage="/work/cs/bin/debug/net8.0/fx.tests.dll" id="3500ed20-c5ce-c0b8-a3d0-3e82b313c036">
+      <Execution id="6cb1bfb4-86c8-4ba1-8d49-d71aadea60a1" />
+      <TestMethod codeBase="/work/cs/bin/Debug/net8.0/Fx.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Fx.Tests.MathTests" name="Skipped" />
+    </UnitTest>
+    <UnitTest name="Fx.Tests.MathTests.Sums(a: 1, b: 1, sum: 2)" storage="/work/cs/bin/debug/net8.0/fx.tests.dll" id="70fc282b-beb8-2bc5-5ea3-bd2d910c7d9f">
+      <Execution id="c3d6e4ad-1ce7-4bb3-a797-c40f7e15f5e2" />
+      <TestMethod codeBase="/work/cs/bin/Debug/net8.0/Fx.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Fx.Tests.MathTests" name="Sums" />
+    </UnitTest>
+    <UnitTest name="Throws with a message" storage="/work/cs/bin/debug/net8.0/fx.tests.dll" id="6caecaa2-ac15-a3b6-ceb4-d619331c0ca8">
+      <Execution id="6e782a9c-d71b-4dd9-a027-25a063ececfa" />
+      <TestMethod codeBase="/work/cs/bin/Debug/net8.0/Fx.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Fx.Tests.MathTests" name="Throws" />
+    </UnitTest>
+    <UnitTest name="Fx.Tests.MathTests.Fails_on_purpose" storage="/work/cs/bin/debug/net8.0/fx.tests.dll" id="71f05944-9a44-aa84-b277-e04e9e6eebb6">
+      <Execution id="ddcd1d09-8d59-4f3e-8a23-bc210390fb17" />
+      <TestMethod codeBase="/work/cs/bin/Debug/net8.0/Fx.Tests.dll" adapterTypeName="executor://xunit/VsTestRunner2/netcoreapp" className="Fx.Tests.MathTests" name="Fails_on_purpose" />
+    </UnitTest>
+  </TestDefinitions>
+  <TestEntries>
+    <TestEntry testId="71f05944-9a44-aa84-b277-e04e9e6eebb6" executionId="ddcd1d09-8d59-4f3e-8a23-bc210390fb17" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="6caecaa2-ac15-a3b6-ceb4-d619331c0ca8" executionId="6e782a9c-d71b-4dd9-a027-25a063ececfa" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="be5e736c-55b0-b0d9-ffa0-4866129bffdf" executionId="dfed762a-057b-4635-93cd-9ca555bcb5b1" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="8273ca11-38d2-9dfc-9a46-4d221fddf64a" executionId="a5f9ba98-c4af-4382-a71f-b5d8631bad44" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="3500ed20-c5ce-c0b8-a3d0-3e82b313c036" executionId="6cb1bfb4-86c8-4ba1-8d49-d71aadea60a1" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="70fc282b-beb8-2bc5-5ea3-bd2d910c7d9f" executionId="c3d6e4ad-1ce7-4bb3-a797-c40f7e15f5e2" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestEntry testId="b3119063-4ae7-5d09-ee14-cc827db3030a" executionId="59158a8f-9fa2-44e9-852b-9ff3e94eeaf3" testListId="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+  </TestEntries>
+  <TestLists>
+    <TestList name="Results Not in a List" id="8c84fa94-04c1-424b-9868-57a2d4851a1d" />
+    <TestList name="All Loaded Results" id="19431567-8539-422a-85d7-44ee4e166bda" />
+  </TestLists>
+  <ResultSummary outcome="Failed">
+    <Counters total="7" executed="6" passed="3" failed="3" error="0" timeout="0" aborted="0" inconclusive="0" passedButRunAborted="0" notRunnable="0" notExecuted="0" disconnected="0" warning="0" completed="0" inProgress="0" pending="0" />
+    <Output>
+      <StdOut>[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 8.0.34)
+[xUnit.net 00:00:00.13]   Discovering: Fx.Tests
+[xUnit.net 00:00:00.22]   Discovered:  Fx.Tests
+[xUnit.net 00:00:00.22]   Starting:    Fx.Tests
+[xUnit.net 00:00:00.38]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.38]       Expected: 4
+[xUnit.net 00:00:00.38]       Actual:   3
+[xUnit.net 00:00:00.38]       Stack Trace:
+[xUnit.net 00:00:00.38]         /work/cs/MathTests.cs(13,0): at Fx.Tests.MathTests.Fails_on_purpose()
+[xUnit.net 00:00:00.38]            at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+[xUnit.net 00:00:00.38]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.38]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.38]       Expected: 5
+[xUnit.net 00:00:00.38]       Actual:   4
+[xUnit.net 00:00:00.38]       Stack Trace:
+[xUnit.net 00:00:00.38]         /work/cs/MathTests.cs(21,0): at Fx.Tests.MathTests.Sums(Int32 a, Int32 b, Int32 sum)
+[xUnit.net 00:00:00.38]            at InvokeStub_MathTests.Sums(Object, Span`1)
+[xUnit.net 00:00:00.38]            at System.Reflection.MethodBaseInvoker.InvokeWithFewArgs(Object obj, BindingFlags invokeAttr, Binder binder, Object[] parameters, CultureInfo culture)
+[xUnit.net 00:00:00.38]       not today
+[xUnit.net 00:00:00.39]       System.InvalidOperationException : boom
+[xUnit.net 00:00:00.39]       Stack Trace:
+[xUnit.net 00:00:00.39]         /work/cs/MathTests.cs(28,0): at Fx.Tests.MathTests.Throws()
+[xUnit.net 00:00:00.39]            at System.RuntimeMethodHandle.InvokeMethod(Object target, Void** arguments, Signature sig, Boolean isConstructor)
+[xUnit.net 00:00:00.39]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.39]   Finished:    Fx.Tests
+Test 'Fx.Tests.MathTests.Skipped' was skipped in the test run.
+</StdOut>
+    </Output>
+    <RunInfos>
+      <RunInfo computerName="vm" outcome="Error" timestamp="2026-12-08T14:12:46.5707381+00:00">
+        <Text>[xUnit.net 00:00:00.37]     Fx.Tests.MathTests.Fails_on_purpose [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="vm" outcome="Error" timestamp="2026-12-08T14:12:46.5752108+00:00">
+        <Text>[xUnit.net 00:00:00.38]     Fx.Tests.MathTests.Sums(a: 2, b: 2, sum: 5) [FAIL]</Text>
+      </RunInfo>
+      <RunInfo computerName="vm" outcome="Warning" timestamp="2026-12-08T14:12:46.5786168+00:00">
+        <Text>[xUnit.net 00:00:00.38]     Fx.Tests.MathTests.Skipped [SKIP]</Text>
+      </RunInfo>
+      <RunInfo computerName="vm" outcome="Error" timestamp="2026-12-08T14:12:46.5787264+00:00">
+        <Text>[xUnit.net 00:00:00.39]     Throws with a message [FAIL]</Text>
+      </RunInfo>
+    </RunInfos>
+  </ResultSummary>
+</TestRun>

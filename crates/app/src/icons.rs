@@ -79,6 +79,10 @@ pub enum Icon {
     StackFrameActive,
     /// Debug console. Codicon `debug-console`.
     DebugConsole,
+    /// The Debug view of the run panel. Codicon `bug`.
+    Bug,
+    /// Test Explorer. Codicon `beaker`.
+    Beaker,
     // Actions
     /// New terminal, add. Codicon `add`.
     Add,
@@ -225,6 +229,8 @@ impl Icon {
                 Icon::StackFrame,
                 Icon::StackFrameActive,
                 Icon::DebugConsole,
+                Icon::Bug,
+                Icon::Beaker,
             ],
         ),
         (
@@ -329,6 +335,8 @@ impl Icon {
             Icon::StackFrame => '\u{EB8B}',
             Icon::StackFrameActive => '\u{EB89}',
             Icon::DebugConsole => '\u{EB9B}',
+            Icon::Bug => '\u{EAAF}',
+            Icon::Beaker => '\u{EA79}',
             Icon::Add => '\u{EA60}',
             Icon::Close => '\u{EA76}',
             Icon::Trash => '\u{EA81}',
@@ -412,6 +420,8 @@ impl Icon {
             Icon::StackFrame => "debug-stackframe",
             Icon::StackFrameActive => "debug-stackframe-active",
             Icon::DebugConsole => "debug-console",
+            Icon::Bug => "bug",
+            Icon::Beaker => "beaker",
             Icon::Add => "add",
             Icon::Close => "close",
             Icon::Trash => "trash",
@@ -549,7 +559,7 @@ mod tests {
         for icon in all() {
             assert!(seen.insert(icon), "{icon:?} listed twice");
         }
-        assert_eq!(seen.len(), 77);
+        assert_eq!(seen.len(), 79);
         let license = include_str!("../assets/icons/LICENSE.md");
         assert!(license.contains("0.0.46-24"));
     }

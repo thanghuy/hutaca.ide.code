@@ -13,6 +13,8 @@ use std::time::Duration;
 
 use crossbeam_channel::Sender;
 
+pub mod format;
+
 pub type ProcessId = u64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -15,6 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 hutaca-core.workspace = true
+hutaca-text.workspace = true
 hutaca-lsp.workspace = true
 hutaca-dap.workspace = true
 hutaca-runner.workspace = true
@@ -24,7 +25,7 @@ serde_json.workspace = true
 crossbeam-channel.workspace = true
 eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "persistence", "x11", "wayland"] }
 egui = "0.38"
-rfd = "0.15"
+rfd = "0.17"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
@@ -32,3 +33,4 @@ winresource = "0.1"
 [dev-dependencies]
 # Same version egui already uses: checks that every icon is in the icon font.
 skrifa = "0.49"
+tempfile = "3"

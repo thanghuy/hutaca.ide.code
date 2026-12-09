@@ -5,11 +5,17 @@
 
 pub mod callers;
 pub mod config;
+pub mod edit;
+pub mod follow;
+pub mod format;
 pub mod git;
 pub mod highlight;
 pub mod lang;
+pub mod ports;
 pub mod problems;
 pub mod search;
+pub mod testing;
+pub mod testrun;
 pub mod text;
 pub mod util;
 pub mod workspace;

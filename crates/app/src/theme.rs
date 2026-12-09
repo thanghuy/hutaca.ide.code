@@ -67,10 +67,19 @@ pub const BG_EDITOR: Color32 = p::GRAY_3;
 /// Raised surfaces: cards, menus, dialogs, toasts.
 pub const BG_CARD: Color32 = p::GRAY_4;
 pub const BG_CARD_HOVER: Color32 = p::GRAY_6;
+/// Behind the panels: shows in the gaps between them.
+pub const BG_APP: Color32 = BG_TITLE;
+/// Half the gap between two panels: each keeps this much of the background
+/// on a side that faces another.
+pub const HALF_GAP: i8 = (space::SM / 2.0) as i8;
+/// The gap above the status bar.
+pub const GAP: i8 = space::SM as i8;
 /// Rows and icon buttons under the pointer.
 pub const BG_HOVER: Color32 = p::GRAY_5;
 /// Pressed, or the selected row.
 pub const BG_ACTIVE: Color32 = p::GRAY_8;
+/// The selected row of the run panel: a warm tint of the accent.
+pub const BG_SELECTED: Color32 = Color32::from_rgb(0x3a, 0x2a, 0x22);
 /// Text fields: a well, darker than what holds it.
 pub const BG_INPUT: Color32 = p::GRAY_0;
 
@@ -79,6 +88,8 @@ pub const BORDER_STRONG: Color32 = p::GRAY_9;
 
 /// Primary text: names, code, values.
 pub const TEXT: Color32 = p::GRAY_13;
+/// Names that stand out a little more than primary text.
+pub const TEXT_BRIGHT: Color32 = Color32::from_rgb(0xee, 0xf0, 0xf3);
 /// Secondary text: labels, idle icons.
 pub const TEXT_WEAK: Color32 = p::GRAY_12;
 /// Tertiary text: captions, paths, line numbers, hints.
@@ -117,6 +128,9 @@ pub const LANG_CSHARP: Color32 = p::PURPLE_500;
 pub const LANG_WEB: Color32 = p::BLUE_500;
 pub const LANG_DATA: Color32 = p::YELLOW_500;
 pub const LANG_OTHER: Color32 = TEXT_FAINT;
+
+/// Commands in the run panel, like function names in code.
+pub const CODE_YELLOW: Color32 = Color32::from_rgb(0xdc, 0xdc, 0xaa);
 
 /// Editor overlays.
 pub const DEBUG_LINE: Color32 = Color32::from_rgba_premultiplied(0x4a, 0x3d, 0x10, 0xb0);
@@ -211,6 +225,11 @@ pub mod elevation {
 
     pub const POPUP: Shadow = Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(110) };
     pub const DIALOG: Shadow = Shadow { offset: [0, 10], blur: 30, spread: 0, color: Color32::from_black_alpha(130) };
+}
+
+/// A panel: a rounded card with a thin border, `outer` away from its neighbours.
+pub fn card(fill: Color32, outer: Margin) -> egui::Frame {
+    egui::Frame::new().fill(fill).corner_radius(radius::BASE).stroke(Stroke::new(1.0, BORDER)).outer_margin(outer)
 }
 
 /// Type scale (points). Inter for the interface, JetBrains Mono for code.
@@ -373,6 +392,8 @@ pub fn apply(ctx: &egui::Context) {
     visuals.hyperlink_color = INFO;
     visuals.warn_fg_color = WARNING;
     visuals.error_fg_color = DANGER;
+    // Every egui Button (dialogs, menus, text buttons) shows the pointing hand.
+    visuals.interact_cursor = Some(egui::CursorIcon::PointingHand);
     // Selections and focus in the accent, not egui's blue.
     visuals.selection.bg_fill = SELECTION;
     visuals.selection.stroke = Stroke::new(1.0, ACCENT);

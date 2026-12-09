@@ -1,0 +1,14 @@
+{
+  "name": "hutaca-vscode-oracle",
+  "private": true,
+  "type": "module",
+  "description": "Runs VS Code's own code to produce the expected results for Hutaca's Rust ports.",
+  "scripts": {
+    "generate": "node generate.mjs"
+  },
+  "devDependencies": {
+    "assert": "^2.1.0",
+    "esbuild": "0.25.12",
+    "util": "^0.12.5"
+  }
+}

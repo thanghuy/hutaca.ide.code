@@ -107,42 +107,6 @@ pub fn word_at(text: &str, offset: usize) -> Option<(String, std::ops::Range<usi
     Some((word.to_string(), start..end))
 }
 
-/// Where 0-based `lines` of `old` are in `new` after an edit, so breakpoints
-/// and problems follow the code. Lines before and after the changed region
-/// keep their place (shifted by the lines added or removed); a line inside a
-/// changed region stays at the region's start, and duplicates are merged.
-pub fn shift_lines(
-    old: &str,
-    new: &str,
-    lines: &std::collections::BTreeSet<usize>,
-) -> std::collections::BTreeSet<usize> {
-    if old == new || lines.is_empty() {
-        return lines.clone();
-    }
-    let a: Vec<&str> = old.split('\n').collect();
-    let b: Vec<&str> = new.split('\n').collect();
-    let prefix = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let max_suffix = a.len().min(b.len()) - prefix;
-    let suffix = a.iter().rev().zip(b.iter().rev()).take(max_suffix).take_while(|(x, y)| x == y).count();
-    let old_end = a.len() - suffix; // first unchanged line after the edit, in `old`
-    let new_end = b.len() - suffix;
-    lines
-        .iter()
-        .map(|&l| {
-            if l < prefix {
-                l
-            } else if l >= old_end {
-                l - old_end + new_end
-            } else if l == prefix && prefix < new_end {
-                // The edited line itself (typing inside it) keeps its breakpoint.
-                prefix
-            } else {
-                prefix.min(b.len().saturating_sub(1))
-            }
-        })
-        .collect()
-}
-
 /// Every match of `query` in `text`, as char ranges, at most `limit`.
 /// Case-insensitive matching folds each char to its first lowercase char, so
 /// char positions stay the same as in `text`.
@@ -164,6 +128,31 @@ pub fn find_all(text: &str, query: &str, case_sensitive: bool, limit: usize) -> 
         byte = at;
         out.push(ch..ch + len);
         from = at + needle.len();
+    }
+    out
+}
+
+/// `text` with each char range of `ranges` (sorted, not overlapping) replaced by `with`.
+pub fn replace_ranges(text: &str, ranges: &[std::ops::Range<usize>], with: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut ranges = ranges.iter().peekable();
+    let mut skip_until = None;
+    for (i, c) in text.chars().enumerate() {
+        if skip_until.is_some_and(|end| i < end) {
+            continue;
+        }
+        skip_until = None;
+        if let Some(r) = ranges.next_if(|r| r.start == i) {
+            out.push_str(with);
+            if r.end > i {
+                skip_until = Some(r.end);
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    if ranges.peek().is_some_and(|r| r.start >= text.chars().count()) {
+        out.push_str(with);
     }
     out
 }
@@ -204,22 +193,6 @@ mod tests {
     }
 
     #[test]
-    fn breakpoints_follow_edits() {
-        let set = |v: &[usize]| v.iter().copied().collect::<std::collections::BTreeSet<_>>();
-        let old = "a\nb\nc\nd\n";
-        // Two lines inserted above line 2 (c).
-        assert_eq!(shift_lines(old, "a\nx\ny\nb\nc\nd\n", &set(&[0, 2, 3])), set(&[0, 4, 5]));
-        // Line b removed: c moves up, a breakpoint on b stays where b was.
-        assert_eq!(shift_lines(old, "a\nc\nd\n", &set(&[1, 2])), set(&[1]));
-        // Typing inside a line keeps it.
-        assert_eq!(shift_lines(old, "a\nbb\nc\nd\n", &set(&[1, 3])), set(&[1, 3]));
-        // Same text: unchanged.
-        assert_eq!(shift_lines(old, old, &set(&[2])), set(&[2]));
-        // Everything deleted: clamps to line 0.
-        assert_eq!(shift_lines(old, "", &set(&[3])), set(&[0]));
-    }
-
-    #[test]
     fn finds_in_text() {
         let text = "Đặt order\nORDER đặt order";
         assert_eq!(find_all(text, "order", true, 100), vec![4..9, 20..25]);
@@ -228,5 +201,16 @@ mod tests {
         assert_eq!(find_all(text, "order", false, 2).len(), 2);
         assert!(find_all(text, "", false, 100).is_empty());
         assert_eq!(find_all("aaaa", "aa", true, 100), vec![0..2, 2..4], "no overlaps");
+    }
+
+    #[test]
+    fn replaces_ranges() {
+        let text = "Đặt order, order đặt";
+        let ranges = find_all(text, "order", false, 100);
+        assert_eq!(replace_ranges(text, &ranges, "đơn"), "Đặt đơn, đơn đặt");
+        assert_eq!(replace_ranges(text, &ranges[1..], ""), "Đặt order,  đặt");
+        let end = std::slice::from_ref(&(2..2));
+        assert_eq!(replace_ranges("ab", end, "!"), "ab!", "at the end");
+        assert_eq!(replace_ranges("ab", &[], "!"), "ab");
     }
 }

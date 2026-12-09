@@ -7,3 +7,4 @@
 *.rgba binary
 *.ico binary
 *.icns binary
+crates/*/tests/fixtures/*.json linguist-generated=true

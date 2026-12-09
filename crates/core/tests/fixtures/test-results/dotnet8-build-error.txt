@@ -1,0 +1,3 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+/work/cs/MathTests.cs(10,11): error CS1002: ; expected [/work/cs/Fx.Tests.csproj]

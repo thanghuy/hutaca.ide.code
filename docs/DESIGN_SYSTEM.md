@@ -121,7 +121,7 @@ Bộ icon là **[Codicons](https://github.com/microsoft/vscode-codicons)** — f
 - **Màu**: `TEXT_WEAK` khi nghỉ, `TEXT` khi hover/được chọn, `TEXT_DISABLED` khi tắt; hành động và trạng thái giữ màu riêng (`ACTION_RUN`, `DANGER`, `WARNING`…).
 - **Icon file**: chữ viết tắt ngôn ngữ (`C#`, `TS`, `{}`) tô theo họ ngôn ngữ, hoặc glyph `file`/`markdown`/`list-flat` (`widgets::file_icon`). Thư mục: `folder` / `folder-opened`.
 
-### Danh mục (77 icon)
+### Danh mục (79 icon)
 
 **Workbench**
 
@@ -157,6 +157,8 @@ Bộ icon là **[Codicons](https://github.com/microsoft/vscode-codicons)** — f
 | `StackFrame` | `debug-stackframe` | `EB8B` | Paused line, call stack frame |
 | `StackFrameActive` | `debug-stackframe-active` | `EB89` | Selected call stack frame |
 | `DebugConsole` | `debug-console` | `EB9B` | Debug console |
+| `Bug` | `bug` | `EAAF` | Debug view của khung Run |
+| `Beaker` | `beaker` | `EA79` | Test Explorer |
 
 **Actions**
 
@@ -234,16 +236,17 @@ Bộ icon là **[Codicons](https://github.com/microsoft/vscode-codicons)** — f
 
 ```
 ┌ titlebar ───────────────────────────────────────────────────┐
-│ act │ khung trái    │ editor              │ Run & Debug │ act │
-│ bar │ Explorer /    │                     │ cấu hình,   │ bar │
-│     │ Search / Git  ├─────────────────────┤ call stack, │     │
-│     │               │ Output/Terminal/... │ biến, tool  │     │
+│ act │ khung trái    │ editor              │ khung Run   │ act │
+│ bar │ Explorer /    │                     │ Run / Debug │ bar │
+│     │ Search / Git  ├─────────────────────┤ / Ports /   │     │
+│     │               │ Output/Terminal/... │ Tests       │     │
 └ status bar ─────────────────────────────────────────────────┘
 ```
 
 - Mã nguồn bên trái, chạy và debug bên phải. Mỗi bên có thanh hoạt động riêng (`ACTIVITY_BAR`), vạch accent của mục đang chọn nằm ở mép cửa sổ.
-- Khung trái rộng mặc định 20% cửa sổ (180–300), khung phải 24% (220–340); cả hai kéo được.
-- Cửa sổ hẹp hơn 1000px: khung Run & Debug khởi động thu gọn; Debug (F5) tự mở lại.
+- Thanh hoạt động bên phải chọn view của khung Run: Run, Debug, Ports, Test Explorer. Các panel là thẻ bo góc `BASE` (`theme::card`), cách nhau `space::SM`.
+- Cả hai khung kéo được độ rộng.
+- Cửa sổ hẹp hơn 1000px: khung Run khởi động thu gọn; Debug (F5) tự mở lại view Debug.
 
 ## 6. Component (`widgets.rs`)
 
