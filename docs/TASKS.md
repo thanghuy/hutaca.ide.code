@@ -125,7 +125,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] M7: tab Ports ở khung phải (URL từ log, kiểm tra TCP, cổng bị chiếm, mở trình duyệt khi sẵn sàng)
 - [x] M8: Test Explorer, tìm test (xUnit/NUnit/MSTest, Vitest/Jest/Jasmine) không cần build
 - [x] M9: Test Explorer, chạy test và đọc kết quả (TRX, JSON Vitest/Jest, output Karma), gutter, status bar
-- [ ] M10: gỡ lỗi test và attach vào tiến trình đang chạy
+- [x] M10: gỡ lỗi test (.NET attach netcoredbg qua `VSTEST_HOST_DEBUG`, Vitest/Jest dưới js-debug Node) và attach vào tiến trình .NET / Node đang chạy
 - [ ] M11: `crates/text/src/textmate`: port vscode-textmate + Oniguruma + theme, khớp colorize-results của VS Code
 - [ ] M12: tô màu tăng dần theo dòng trong editor, bỏ giới hạn 2 MB
 

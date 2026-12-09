@@ -1098,7 +1098,9 @@ dependencies = [
  "crossbeam-channel",
  "hutaca-core",
  "hutaca-rpc",
+ "hutaca-runner",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

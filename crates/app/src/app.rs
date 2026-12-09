@@ -14,6 +14,7 @@ use hutaca_core::edit::Command;
 use hutaca_core::format::{self, Finder, Formatter, Pick, Settings};
 use hutaca_core::git::GitStatus;
 use hutaca_core::lang::Family;
+use hutaca_core::processes::{self, Process, Runtime};
 use hutaca_core::search::SearchHit;
 use hutaca_core::testing::{ItemKind, ProjectTests, Runner, TestCache, TestItem};
 use hutaca_core::testrun::{self, Outcome, Target, TestCommand, TestResult};
@@ -35,6 +36,9 @@ const PORT_CHECK_WAITING: Duration = Duration::from_millis(500);
 const PORT_CHECK_OPEN: Duration = Duration::from_secs(3);
 /// How often test files are looked at again while the Test Explorer shows (only changed files are read).
 const TEST_SCAN_EVERY: Duration = Duration::from_secs(2);
+const NETCOREDBG_MISSING: &str =
+    "netcoredbg not found. Install it (scripts/install-debuggers.sh or .ps1) or put it on PATH.";
+const JS_DEBUG_MISSING: &str = "js-debug not found. Install it with scripts/install-debuggers.sh (or .ps1), or set HUTACA_JS_DEBUG to dapDebugServer.js.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Activity {
@@ -129,6 +133,8 @@ pub enum TestScope {
 
 struct QueuedRun {
     project: PathBuf,
+    /// Under the debugger.
+    debug: bool,
     targets: Vec<Target>,
     /// The tests the run is for: only theirs results are kept.
     covers: Vec<(PathBuf, String)>,
@@ -136,9 +142,14 @@ struct QueuedRun {
 
 /// A test run in progress.
 pub struct TestRun {
-    pub pid: ProcessId,
+    /// The process running the tests; `None` while the debugger runs them (Vitest, Jest under js-debug).
+    pub pid: Option<ProcessId>,
     pub project: PathBuf,
     pub label: String,
+    /// Under the debugger (its session is named `label`).
+    pub debug: bool,
+    /// .NET: the debugger to attach once the test host says its process id.
+    attach: Option<hutaca_dap::AdapterSpec>,
     command: TestCommand,
     covers: Vec<(PathBuf, String)>,
     output: String,
@@ -235,6 +246,13 @@ pub struct QuickOpen {
     pub selected: usize,
 }
 
+/// "Attach to Process…": the .NET and Node processes running, to pick one; `None` while they are listed.
+pub struct AttachPicker {
+    pub query: String,
+    pub selected: usize,
+    pub processes: Option<Vec<Process>>,
+}
+
 #[derive(Default)]
 pub struct SearchState {
     pub query: String,
@@ -287,6 +305,8 @@ pub struct Stopped {
 pub struct DebugState {
     pub session: Option<DebugSession>,
     pub name: String,
+    /// Attached to a process the user picked: stopping detaches and leaves it running.
+    pub attached: bool,
     pub starting: bool,
     pub stopped: Option<Stopped>,
     pub frames: Vec<StackFrame>,
@@ -337,6 +357,8 @@ pub enum Job {
         name: String,
         result: Result<DebugSession, String>,
     },
+    /// The processes a debugger can attach to.
+    Processes(Vec<Process>),
     Frames {
         result: Result<Vec<StackFrame>, String>,
     },
@@ -463,6 +485,13 @@ pub enum Action {
     StopTests,
     /// Run the test at this line of this file (the editor gutter).
     RunTestAt(PathBuf, usize),
+    /// Run tests under the debugger.
+    DebugTests(TestScope),
+    DebugTestAt(PathBuf, usize),
+    /// Show the processes a debugger can attach to.
+    PickProcess,
+    /// Attach the debugger to a process.
+    AttachTo(Process),
     NextTab,
     PreviousTab,
     /// A line command on the active editor (from the palette).
@@ -552,6 +581,7 @@ pub struct HutacaApp {
     pub quick_open: Option<QuickOpen>,
     /// The command palette, while it's open.
     pub palette: Option<QuickOpen>,
+    pub attach: Option<AttachPicker>,
     /// `.hutaca/settings.toml`, and why it couldn't be read.
     pub settings: Settings,
     pub settings_error: Option<String>,
@@ -665,6 +695,7 @@ impl HutacaApp {
             list: None,
             quick_open: None,
             palette: None,
+            attach: None,
             settings: Settings::default(),
             settings_error: None,
             formatting: BTreeMap::new(),
@@ -818,7 +849,25 @@ impl HutacaApp {
 
     /// Queues runs for `scope`, one per project, and starts the first.
     pub fn run_tests(&mut self, scope: TestScope) {
+        self.queue_tests(scope, false);
+    }
+
+    /// Runs `scope` under the debugger: one project at a time, each in its own session.
+    pub fn debug_tests(&mut self, scope: TestScope) {
+        if self.debug.is_some() {
+            self.toast("A debug session is already running");
+            return;
+        }
+        if self.tests.run.is_some() {
+            self.toast("Wait for the test run to finish, or stop it");
+            return;
+        }
+        self.queue_tests(scope, true);
+    }
+
+    fn queue_tests(&mut self, scope: TestScope, debug: bool) {
         let mut queued = Vec::new();
+        let mut karma = false;
         for p in &self.tests.projects {
             let all_tests = || -> Vec<(PathBuf, String)> {
                 p.files
@@ -869,7 +918,14 @@ impl HutacaApp {
             // Karma can only run everything.
             let (targets, covers) =
                 if p.project.runner == Runner::Karma { (Vec::new(), all_tests()) } else { (targets, covers) };
-            queued.push(QueuedRun { project: p.project.dir.clone(), targets, covers });
+            if debug && p.project.runner == Runner::Karma {
+                karma = true;
+                continue;
+            }
+            queued.push(QueuedRun { project: p.project.dir.clone(), debug, targets, covers });
+        }
+        if karma {
+            self.toast("Karma tests run in a browser: debugging them isn't supported");
         }
         if queued.is_empty() {
             if scope == TestScope::Failed {
@@ -901,6 +957,10 @@ impl HutacaApp {
             self.tests.runs += 1;
             // Distinct across Hutaca windows too.
             let run = u64::from(std::process::id()) * 1_000_000 + self.tests.runs;
+            if q.debug {
+                self.start_test_debug(&project, q, &dir, run);
+                continue;
+            }
             let command = testrun::command(&project, &q.targets, &dir, run);
             #[cfg(test)]
             let command = match &self.tests.fake_command {
@@ -918,9 +978,11 @@ impl HutacaApp {
             match self.spawn_process(&label, &command.command, command.cwd.clone(), BTreeMap::new(), ProcKind::Test) {
                 Some(pid) => {
                     self.tests.run = Some(TestRun {
-                        pid,
+                        pid: Some(pid),
                         project: project.dir.clone(),
                         label,
+                        debug: false,
+                        attach: None,
                         command,
                         covers: q.covers,
                         output: String::new(),
@@ -939,17 +1001,134 @@ impl HutacaApp {
     pub fn stop_tests(&mut self) {
         self.tests.queue.clear();
         self.tests.pending.clear();
-        if let Some(pid) = self.tests.run.as_ref().map(|r| r.pid)
-            && let Some(p) = self.procs.get_mut(&pid)
-        {
-            p.stopped = true;
-            p.handle.stop(Duration::from_secs(3));
+        let Some(run) = &self.tests.run else { return };
+        match run.pid {
+            Some(pid) => {
+                if let Some(p) = self.procs.get_mut(&pid) {
+                    p.stopped = true;
+                    p.handle.stop(Duration::from_secs(3));
+                }
+            }
+            // The debugger runs them: ending its session ends them.
+            None => self.finish_test_run(true),
         }
+    }
+
+    /// Starts a queued run under the debugger. .NET: `dotnet test` with the test host waiting for a
+    /// debugger, which attaches once the host prints its process id. Vitest and Jest: Node started by
+    /// js-debug, which follows into the workers.
+    fn start_test_debug(&mut self, project: &hutaca_core::testing::TestProject, q: QueuedRun, dir: &Path, run: u64) {
+        let forget = |app: &mut Self, q: &QueuedRun| {
+            for c in &q.covers {
+                app.tests.pending.remove(c);
+            }
+        };
+        let plan = match testrun::debug_plan(project, &q.targets, dir, run) {
+            Ok(plan) => plan,
+            Err(e) => {
+                self.error("debug", e);
+                forget(self, &q);
+                return;
+            }
+        };
+        let label = format!("Tests: {}", project.name);
+        self.build_problems.remove(&label);
+        self.bottom_tab = BottomTab::Output;
+        let started = Instant::now();
+        match plan {
+            testrun::DebugPlan::Attach { command, env } => {
+                let Some(adapter) = self.netcoredbg.clone().or_else(hutaca_dap::find_netcoredbg) else {
+                    self.error("debug", NETCOREDBG_MISSING.to_string());
+                    forget(self, &q);
+                    return;
+                };
+                if let Some(report) = &command.report {
+                    let _ = std::fs::remove_file(report);
+                }
+                let env: BTreeMap<String, String> = env.into_iter().collect();
+                let Some(pid) = self.spawn_process(&label, &command.command, command.cwd.clone(), env, ProcKind::Test)
+                else {
+                    forget(self, &q);
+                    return;
+                };
+                self.debug = Some(DebugState::starting(&label));
+                self.info("debug", "Waiting for the test host…");
+                self.tests.run = Some(TestRun {
+                    pid: Some(pid),
+                    project: project.dir.clone(),
+                    label,
+                    debug: true,
+                    attach: Some(adapter),
+                    command,
+                    covers: q.covers,
+                    output: String::new(),
+                    started,
+                });
+            }
+            testrun::DebugPlan::Node { program, args, cwd, report } => {
+                let Some(js_debug) = self.js_debug.clone().or_else(hutaca_dap::find_js_debug) else {
+                    self.error("debug", JS_DEBUG_MISSING.to_string());
+                    forget(self, &q);
+                    return;
+                };
+                let _ = std::fs::remove_file(&report);
+                let arguments = hutaca_dap::js_debug_node_launch(&label, &program, &args, &cwd, &BTreeMap::new());
+                let shown = std::iter::once(program.display().to_string()).chain(args.iter().cloned());
+                let command = TestCommand {
+                    command: format!("node {}", shown.collect::<Vec<_>>().join(" ")),
+                    cwd: cwd.clone(),
+                    report: Some(report),
+                };
+                self.info(&label, format!("$ {} (js-debug)", command.command));
+                let plan = LaunchPlan {
+                    adapter: hutaca_dap::node_adapter(js_debug),
+                    cwd,
+                    request: "launch".into(),
+                    arguments,
+                    breakpoints: self.breakpoint_lines(),
+                };
+                self.debug = Some(DebugState::starting(&label));
+                let (events, waker, name) = (self.debug_tx.clone(), self.waker.clone(), label.clone());
+                self.spawn_job(move || Job::DebugStarted { name, result: DebugSession::start(plan, events, waker) });
+                self.tests.run = Some(TestRun {
+                    pid: None,
+                    project: project.dir.clone(),
+                    label,
+                    debug: true,
+                    attach: None,
+                    command,
+                    covers: q.covers,
+                    output: String::new(),
+                    started,
+                });
+            }
+        }
+    }
+
+    /// The .NET test host is waiting: attach the debugger to it.
+    fn attach_to_test_host(&mut self, host: u32) {
+        let breakpoints = self.breakpoint_lines();
+        let Some(run) = &mut self.tests.run else { return };
+        let Some(adapter) = run.attach.take() else { return };
+        let plan = LaunchPlan {
+            adapter,
+            cwd: run.command.cwd.clone(),
+            request: "attach".into(),
+            arguments: hutaca_dap::netcoredbg_attach(&run.label, host),
+            breakpoints,
+        };
+        let name = run.label.clone();
+        self.info("debug", format!("netcoredbg → test host (process {host})"));
+        let (events, waker) = (self.debug_tx.clone(), self.waker.clone());
+        self.spawn_job(move || Job::DebugStarted { name, result: DebugSession::start(plan, events, waker) });
     }
 
     /// The run's process exited: read its report and keep the results of the tests it was for.
     fn finish_test_run(&mut self, stopped: bool) {
         let Some(run) = self.tests.run.take() else { return };
+        if run.debug && self.debug.as_ref().is_some_and(|d| d.name == run.label) {
+            self.end_debug_session("Debug session ended");
+        }
         if let Some(d) = &mut self.tests.last_duration {
             *d += run.started.elapsed();
         }
@@ -1422,6 +1601,10 @@ impl HutacaApp {
             add("Go to Definition", "F12", A::GoToDefinition);
             add("Show Callers", "Ctrl+F12", A::ShowCallers);
             add("Toggle Breakpoint", "F9", A::ToggleBreakpoint(d.path.clone(), d.cursor.0));
+            if self.test_at(&d.path, d.cursor.0).is_some() {
+                add("Test: Run Test at Cursor", "", A::RunTestAt(d.path.clone(), d.cursor.0));
+                add("Test: Debug Test at Cursor", "", A::DebugTestAt(d.path.clone(), d.cursor.0));
+            }
             for (label, keys, c) in [
                 ("Toggle Line Comment", "Mod+/", Command::ToggleComment),
                 ("Move Line Up", "Alt+↑", Command::MoveUp),
@@ -1454,7 +1637,14 @@ impl HutacaApp {
             add("Run", "Ctrl+F5", A::Run(self.selected_config));
             add("Start Debugging", "F5", A::Debug(self.selected_config));
             add("Edit launch.json", "", A::EditLaunchFile);
+            if self.tests.projects.iter().any(|p| p.count() > 0) {
+                add("Test: Run All Tests", "", A::RunTests(TestScope::All));
+                add("Test: Debug All Tests", "", A::DebugTests(TestScope::All));
+            }
             add("Reload Workspace", "", A::Reload);
+        }
+        if self.debug.is_none() {
+            add("Debug: Attach to Process…", "", A::PickProcess);
         }
         if !self.procs.is_empty() || self.debug.is_some() {
             add("Stop All", "Shift+F5", A::StopAll);
@@ -2053,11 +2243,7 @@ impl HutacaApp {
             }
             ConfigKind::DotNet => {
                 let Some(adapter) = self.netcoredbg.clone().or_else(hutaca_dap::find_netcoredbg) else {
-                    self.error(
-                        "debug",
-                        "netcoredbg not found. Install it (scripts/install-debuggers.sh or .ps1) or put it on PATH."
-                            .to_string(),
-                    );
+                    self.error("debug", NETCOREDBG_MISSING.to_string());
                     return;
                 };
                 let project = config.debug.as_ref().and_then(|d| d.project.clone()).unwrap_or_default();
@@ -2075,7 +2261,7 @@ impl HutacaApp {
             }
             kind if kind.is_web() => {
                 let Some(adapter) = self.js_debug.clone().or_else(hutaca_dap::find_js_debug) else {
-                    self.error("debug", "js-debug not found. Install it with scripts/install-debuggers.sh (or .ps1), or set HUTACA_JS_DEBUG to dapDebugServer.js.".to_string());
+                    self.error("debug", JS_DEBUG_MISSING.to_string());
                     return;
                 };
                 if !self.procs.values().any(|p| p.config == config.name && p.kind == ProcKind::Run) {
@@ -2183,14 +2369,84 @@ impl HutacaApp {
         }
     }
 
+    /// The user stops debugging: tests being debugged stop with it.
     pub fn stop_debug(&mut self) {
-        if let Some(d) = self.debug.take() {
-            if let Some(s) = d.session {
-                std::thread::spawn(move || s.stop());
-            }
-            self.info("debug", "Debugging stopped");
+        if let Some(name) = self.end_debug_session("Debugging stopped")
+            && self.tests.run.as_ref().is_some_and(|r| r.debug && r.label == name)
+        {
+            self.stop_tests();
         }
         self.pending_debug = None;
+    }
+
+    /// Ends the session (detaching from a process it attached to); its name.
+    fn end_debug_session(&mut self, why: &str) -> Option<String> {
+        let d = self.debug.take()?;
+        if let Some(s) = d.session {
+            if d.attached {
+                std::thread::spawn(move || s.detach());
+            } else {
+                std::thread::spawn(move || s.stop());
+            }
+        }
+        self.info("debug", if d.attached { "Detached" } else { why });
+        Some(d.name)
+    }
+
+    /// Lists the processes a debugger can attach to, for the user to pick one.
+    pub fn pick_process(&mut self) {
+        if self.debug.is_some() {
+            self.toast("A debug session is already running");
+            return;
+        }
+        self.attach = Some(AttachPicker { query: String::new(), selected: 0, processes: None });
+        self.spawn_job(|| Job::Processes(processes::list()));
+    }
+
+    /// Attaches netcoredbg (.NET) or js-debug (Node) to `process`.
+    pub fn attach_to(&mut self, process: Process) {
+        self.attach = None;
+        if self.debug.is_some() {
+            self.toast("A debug session is already running");
+            return;
+        }
+        let name = format!("{} ({})", process.name, process.pid);
+        let adapter = match process.runtime {
+            Runtime::DotNet => self.netcoredbg.clone().or_else(hutaca_dap::find_netcoredbg).ok_or(NETCOREDBG_MISSING),
+            Runtime::Node => self
+                .js_debug
+                .clone()
+                .or_else(hutaca_dap::find_js_debug)
+                .map(hutaca_dap::node_adapter)
+                .ok_or(JS_DEBUG_MISSING),
+        };
+        let adapter = match adapter {
+            Ok(a) => a,
+            Err(e) => {
+                self.error("debug", e.to_string());
+                return;
+            }
+        };
+        let cwd = self.root.clone().or_else(hutaca_core::util::home_dir).unwrap_or_else(std::env::temp_dir);
+        let breakpoints = self.breakpoint_lines();
+        self.bottom_tab = BottomTab::Output;
+        self.run_view = RunView::Debug;
+        self.run_open = true;
+        self.debug = Some(DebugState { attached: true, ..DebugState::starting(&name) });
+        self.info("debug", format!("Attaching to {} {name}…", process.runtime.label()));
+        let (events, waker) = (self.debug_tx.clone(), self.waker.clone());
+        self.spawn_job(move || {
+            let arguments = match process.runtime {
+                Runtime::DotNet => hutaca_dap::netcoredbg_attach(&name, process.pid),
+                // js-debug on its own doesn't turn the inspector on: VS Code does, before attaching.
+                Runtime::Node => match processes::open_node_inspector(&process) {
+                    Ok(port) => hutaca_dap::js_debug_node_attach(&name, port),
+                    Err(e) => return Job::DebugStarted { name, result: Err(e) },
+                },
+            };
+            let plan = LaunchPlan { adapter, cwd, request: "attach".into(), arguments, breakpoints };
+            Job::DebugStarted { name, result: DebugSession::start(plan, events, waker) }
+        });
     }
 
     pub fn debug_location(&self) -> Option<(PathBuf, usize)> {
@@ -2416,9 +2672,16 @@ impl HutacaApp {
                         let config = p.config.clone();
                         self.ports.push(OpenPort { config, pid: id, url: a.url, port: a.port, open: false });
                     }
-                    if let Some(run) = self.tests.run.as_mut().filter(|r| r.pid == id) {
+                    let mut host = None;
+                    if let Some(run) = self.tests.run.as_mut().filter(|r| r.pid == Some(id)) {
                         run.output.push_str(&text);
                         run.output.push('\n');
+                        if run.attach.is_some() {
+                            host = testrun::testhost_pid(&text);
+                        }
+                    }
+                    if let Some(host) = host {
+                        self.attach_to_test_host(host);
                     }
                     let Some(p) = self.procs.get(&id) else { continue };
                     if let Some(problem) = problems::parse_line(&text, &cwd) {
@@ -2447,7 +2710,7 @@ impl HutacaApp {
                     if self.pending_debug.as_ref().is_some_and(|(pid, _, _)| *pid == id) {
                         finished_build = Some(code);
                     }
-                    if self.tests.run.as_ref().is_some_and(|r| r.pid == id) {
+                    if self.tests.run.as_ref().is_some_and(|r| r.pid == Some(id)) {
                         self.finish_test_run(p.stopped);
                     }
                 }
@@ -2610,9 +2873,20 @@ impl HutacaApp {
                 }
                 Err(e) => {
                     self.error("debug", e);
-                    self.debug = None;
+                    if self.debug.as_ref().is_some_and(|d| d.name == name) {
+                        self.debug = None;
+                    }
+                    if self.tests.run.as_ref().is_some_and(|r| r.debug && r.label == name) {
+                        self.stop_tests();
+                    }
                 }
             },
+            Job::Processes(list) => {
+                if let Some(p) = &mut self.attach {
+                    p.processes = Some(list);
+                    p.selected = 0;
+                }
+            }
             Job::Frames { result } => match result {
                 Ok(frames) => {
                     if let Some(d) = &mut self.debug {
@@ -2661,6 +2935,10 @@ impl HutacaApp {
                         return;
                     }
                     let name = self.debug.as_ref().map_or("debug".to_string(), |d| d.name.clone());
+                    // Tests the debugger runs: their output is what Karma-less runners print around the report.
+                    if let Some(run) = self.tests.run.as_mut().filter(|r| r.debug && r.pid.is_none()) {
+                        run.output.push_str(&output);
+                    }
                     for line in output.lines().filter(|l| !l.trim().is_empty()) {
                         let text = hutaca_runner::strip_ansi(line);
                         self.push_output(OutLine { source: name.as_str().into(), text, err: category == "stderr" });
@@ -2684,18 +2962,40 @@ impl HutacaApp {
                         d.scopes.clear();
                     }
                 }
-                DapEvent::Terminated if client == 0 => self.stop_debug(),
+                DapEvent::Terminated if client == 0 => self.debug_ended(),
                 _ => {}
             },
             SessionEvent::Launched => {}
             SessionEvent::Failed(e) => self.error("debug", e),
             SessionEvent::Ended => {
                 if self.debug.as_ref().is_some_and(|d| d.session.as_ref().is_some_and(|s| !s.is_running())) {
+                    if self.debugged_tests_by_debugger() {
+                        self.finish_test_run(false);
+                    }
                     self.debug = None;
                     self.info("debug", "Debug session ended");
                 }
             }
         }
+    }
+
+    /// The tests running are run by the debugger session (Vitest, Jest): they end with it.
+    fn debugged_tests_by_debugger(&self) -> bool {
+        self.tests
+            .run
+            .as_ref()
+            .is_some_and(|r| r.debug && r.pid.is_none() && self.debug.as_ref().is_some_and(|d| d.name == r.label))
+    }
+
+    /// The program being debugged ended (js-debug says so but keeps the connection open). Tests the
+    /// debugger ran are over: read their report. A .NET test host ending leaves `dotnet test` to write
+    /// its report and exit.
+    fn debug_ended(&mut self) {
+        if self.debugged_tests_by_debugger() {
+            self.finish_test_run(false);
+        }
+        self.end_debug_session("Debug session ended");
+        self.pending_debug = None;
     }
 
     // ----- Actions -------------------------------------------------------------
@@ -2752,6 +3052,21 @@ impl HutacaApp {
                     self.run_tests(TestScope::Node { path, id });
                 }
             }
+            Action::DebugTests(scope) => {
+                self.run_view = RunView::Debug;
+                self.run_open = true;
+                self.debug_tests(scope);
+            }
+            Action::DebugTestAt(path, line) => {
+                if let Some(id) = self.test_at(&path, line) {
+                    self.tests.selected = Some((path.clone(), id.clone()));
+                    self.run_view = RunView::Debug;
+                    self.run_open = true;
+                    self.debug_tests(TestScope::Node { path, id });
+                }
+            }
+            Action::PickProcess => self.pick_process(),
+            Action::AttachTo(process) => self.attach_to(process),
             Action::ToggleTestRow(key) => {
                 if !self.tests.collapsed.remove(&key) {
                     self.tests.collapsed.insert(key);
@@ -2994,6 +3309,7 @@ impl DebugState {
         Self {
             session: None,
             name: name.to_string(),
+            attached: false,
             starting: true,
             stopped: None,
             frames: Vec::new(),
@@ -4000,5 +4316,206 @@ mod tests {
         assert_eq!(split_line_suffix("src/a.cs:18"), (PathBuf::from("src/a.cs"), Some(18)));
         assert_eq!(split_line_suffix("src/a.cs"), (PathBuf::from("src/a.cs"), None));
         assert_eq!(split_line_suffix("C:\\x\\a.cs"), (PathBuf::from("C:\\x\\a.cs"), None));
+    }
+
+    #[test]
+    fn karma_tests_are_not_debugged_and_the_palette_offers_debugging() {
+        let mut app = app();
+        wait(&mut app, |a| a.tests.loaded);
+        app.apply(Action::DebugTests(TestScope::Project(example().join("web-admin"))));
+        assert!(app.tests.run.is_none() && app.debug.is_none());
+        assert!(app.status.as_ref().is_some_and(|(t, _)| t.contains("Karma")), "{:?}", app.status);
+        let rows = crate::ui::test_rows(&app);
+        assert!(rows.iter().filter(|r| r.label.starts_with("web-admin")).all(|r| r.karma));
+        assert!(rows.iter().filter(|r| r.label.starts_with("OneApi")).all(|r| !r.karma));
+
+        let labels: Vec<String> = app.palette_commands().into_iter().map(|c| c.label).collect();
+        for want in ["Debug: Attach to Process…", "Test: Debug All Tests"] {
+            assert!(labels.iter().any(|l| l == want), "{want} in {labels:?}");
+        }
+        let test = example().join("backend/OneApi.Tests/OrderTotalsTests.cs");
+        let line = app.tests.projects[0].files.iter().find(|f| f.path == test).unwrap().items[0].tests()[0].line;
+        app.open_file(&test, None);
+        app.docs[0].cursor = (line, 0); // The editor keeps it in step with the caret.
+        let labels: Vec<String> = app.palette_commands().into_iter().map(|c| c.label).collect();
+        assert!(labels.iter().any(|l| l == "Test: Debug Test at Cursor"), "{labels:?}");
+    }
+
+    #[test]
+    fn the_attach_picker_lists_node_processes() {
+        let Some(node) = hutaca_core::util::which("node") else { return };
+        let mut child = std::process::Command::new(node).args(["-e", "setTimeout(() => {}, 30000)"]).spawn().unwrap();
+        let mut app = HutacaApp::with_waker(Arc::new(|| {}));
+        app.apply(Action::PickProcess);
+        assert!(app.attach.as_ref().is_some_and(|p| p.processes.is_none()));
+        wait(&mut app, |a| a.attach.as_ref().is_some_and(|p| p.processes.is_some()));
+        let listed = app.attach.as_ref().unwrap().processes.clone().unwrap();
+        let _ = child.kill();
+        let _ = child.wait();
+        let found = listed.iter().find(|p| p.pid == child.id()).expect("the node process");
+        assert_eq!(found.runtime, Runtime::Node);
+    }
+
+    // ----- The real debuggers (HUTACA_DEBUG_TESTS, as CI sets on Linux) -----
+
+    fn debuggers_wanted() -> bool {
+        std::env::var_os("HUTACA_DEBUG_TESTS").is_some_and(|v| !v.is_empty())
+    }
+
+    /// Polls until `done`, or panics after `secs`.
+    fn wait_for(app: &mut HutacaApp, secs: u64, what: &str, done: impl Fn(&HutacaApp) -> bool) {
+        let start = Instant::now();
+        while !done(app) {
+            if start.elapsed() > Duration::from_secs(secs) {
+                let output: Vec<String> =
+                    app.output.iter().rev().take(30).rev().map(|l| format!("[{}] {}", l.source, l.text)).collect();
+                panic!("timed out waiting for {what}; output:\n{}", output.join("\n"));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            app.poll();
+        }
+    }
+
+    /// A copy of example `part` without build output and packages, opened.
+    fn opened_copy(part: &str) -> (tempfile::TempDir, HutacaApp) {
+        fn copy(from: &Path, to: &Path) {
+            for entry in std::fs::read_dir(from).unwrap().flatten() {
+                let name = entry.file_name();
+                if ["bin", "obj", "node_modules"].contains(&name.to_string_lossy().as_ref()) {
+                    continue;
+                }
+                let target = to.join(&name);
+                if entry.file_type().unwrap().is_dir() {
+                    std::fs::create_dir_all(&target).unwrap();
+                    copy(&entry.path(), &target);
+                } else {
+                    std::fs::copy(entry.path(), target).unwrap();
+                }
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        copy(&example().join(part), &root);
+        if root.join("package.json").is_file() {
+            let npm = hutaca_runner::shell_command("npm install --no-audit --no-fund --ignore-scripts vitest@^3")
+                .current_dir(&root)
+                .status()
+                .unwrap();
+            assert!(npm.success());
+        }
+        let mut app = HutacaApp::with_waker(Arc::new(|| {}));
+        app.open_folder(root);
+        wait_for(&mut app, 30, "the tests", |a| a.tests.loaded);
+        (dir, app)
+    }
+
+    /// Stopped at `at`: the variables of the first scope, once loaded.
+    fn stopped_at(app: &mut HutacaApp, at: (&Path, usize)) -> Vec<String> {
+        wait_for(app, 240, "the breakpoint", |a| a.debug.as_ref().is_some_and(|d| d.stopped.is_some()));
+        wait_for(app, 30, "the variables", |a| {
+            a.debug.as_ref().is_some_and(|d| d.scopes.first().is_some_and(|s| s.children.is_some()))
+        });
+        let loc = app.debug_location().expect("a location");
+        assert_eq!((loc.0.as_path(), loc.1), at);
+        let d = app.debug.as_ref().unwrap();
+        d.scopes[0].children.as_ref().unwrap().iter().map(|v| format!("{} = {}", v.var.name, v.var.value)).collect()
+    }
+
+    /// Runs on to the end of the test run, past any stop left.
+    fn run_to_the_end(app: &mut HutacaApp) {
+        let start = Instant::now();
+        while app.tests.run.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(120), "the run didn't end");
+            if app.debug.as_ref().is_some_and(|d| d.stopped.is_some()) {
+                app.apply(Action::Continue);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+            app.poll();
+        }
+    }
+
+    #[test]
+    fn debugs_an_xunit_test() {
+        if !debuggers_wanted() {
+            return;
+        }
+        assert!(app().netcoredbg.is_some(), "netcoredbg (scripts/install-debuggers.sh)");
+        let (_dir, mut app) = opened_copy("backend");
+        let root = root(&app);
+        let source = root.join("OneApi/Data/OrderTotals.cs");
+        let test = root.join("OneApi.Tests/OrderTotalsTests.cs");
+        let id = "OneApi.Tests.OrderTotalsTests.Line_is_quantity_times_price".to_string();
+        app.breakpoints.entry(source.clone()).or_default().insert(5);
+        app.apply(Action::DebugTests(TestScope::Node { path: test.clone(), id: id.clone() }));
+        assert!(app.tests.run.as_ref().is_some_and(|r| r.debug), "{:?}", app.output.back());
+        let vars = stopped_at(&mut app, (&source, 5));
+        assert!(vars.iter().any(|v| v.starts_with("quantity = ")), "{vars:?}");
+        assert!(vars.iter().any(|v| v.starts_with("price = ")), "{vars:?}");
+        app.apply(Action::ToggleBreakpoint(source.clone(), 5));
+        run_to_the_end(&mut app);
+        assert_eq!(app.tests.outcome(&test, &id), Some(Outcome::Passed), "{:?}", app.tests.error);
+        wait_for(&mut app, 10, "the session to end", |a| a.debug.is_none());
+    }
+
+    #[test]
+    fn debugs_a_vitest_test() {
+        if !debuggers_wanted() {
+            return;
+        }
+        assert!(app().js_debug.is_some(), "js-debug (scripts/install-debuggers.sh)");
+        let (_dir, mut app) = opened_copy("web-shop");
+        let root = root(&app);
+        let source = root.join("src/cart.ts");
+        let test = root.join("src/cart.test.ts");
+        let id = "cart > adds price times quantity".to_string();
+        app.breakpoints.entry(source.clone()).or_default().insert(3);
+        // From the editor gutter's menu.
+        let line = app.tests.projects[0].files[0].items[0].children[1].line;
+        app.apply(Action::DebugTestAt(test.clone(), line));
+        assert_eq!(app.tests.selected, Some((test.clone(), id.clone())));
+        let vars = stopped_at(&mut app, (&source, 3));
+        assert!(vars.iter().any(|v| v.starts_with("lines = ")), "{vars:?}");
+        run_to_the_end(&mut app);
+        assert_eq!(app.tests.outcome(&test, &id), Some(Outcome::Passed), "{:?}", app.tests.error);
+        assert_eq!(app.tests.outcome(&test, "cart > is empty at first"), None, "only the chosen test");
+        wait_for(&mut app, 10, "the session to end", |a| a.debug.is_none());
+    }
+
+    #[test]
+    fn attaches_to_a_node_process_and_detaches() {
+        if !debuggers_wanted() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().canonicalize().unwrap().join("tick.js");
+        std::fs::write(&script, "let n = 0;\nsetInterval(() => {\n  n += 1;\n  console.log(n);\n}, 200);\n").unwrap();
+        let node = hutaca_core::util::which("node").expect("node");
+        struct Killed(std::process::Child);
+        impl Drop for Killed {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let mut child = Killed(
+            std::process::Command::new(node)
+                .arg(&script)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let mut app = HutacaApp::with_waker(Arc::new(|| {}));
+        app.breakpoints.entry(script.clone()).or_default().insert(2);
+        app.apply(Action::PickProcess);
+        wait_for(&mut app, 10, "the processes", |a| a.attach.as_ref().is_some_and(|p| p.processes.is_some()));
+        let process = app.attach.as_ref().unwrap().processes.iter().flatten().find(|p| p.pid == child.0.id()).cloned();
+        app.apply(Action::AttachTo(process.expect("the node process")));
+        assert!(app.attach.is_none() && app.debug.as_ref().is_some_and(|d| d.attached));
+        stopped_at(&mut app, (&script, 2));
+        app.apply(Action::StopAll);
+        wait_for(&mut app, 5, "detaching", |a| a.debug.is_none());
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(child.0.try_wait().unwrap().is_none(), "detaching leaves the program running");
     }
 }

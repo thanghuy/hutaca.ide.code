@@ -89,19 +89,12 @@ pub fn command(project: &TestProject, targets: &[Target], dir: &Path, run: u64) 
             } else {
                 format!("npx jest --json --outputFile={out} --testLocationInResults")
             };
-            let mut files: Vec<String> = targets
-                .iter()
-                .map(|t| t.file.strip_prefix(&project.dir).unwrap_or(&t.file).to_string_lossy().replace('\\', "/"))
-                .collect();
-            files.dedup();
+            let (files, pattern) = js_selection(project, targets);
             for f in &files {
                 command.push(' ');
                 command.push_str(&quote(f));
             }
-            // A whole file among the targets: its files are enough.
-            if !targets.is_empty() && targets.iter().all(|t| !t.id.is_empty()) {
-                let names: Vec<String> = targets.iter().map(name_pattern).collect();
-                let pattern = if names.len() == 1 { names[0].clone() } else { format!("(?:{})", names.join("|")) };
+            if let Some(pattern) = pattern {
                 command.push_str(&format!(" -t {}", quote(&pattern)));
             }
             TestCommand { command, cwd, report: Some(report) }
@@ -115,6 +108,93 @@ pub fn command(project: &TestProject, targets: &[Target], dir: &Path, run: u64) 
             TestCommand { command: command.into(), cwd, report: None }
         }
     }
+}
+
+/// The files to give a JavaScript runner (relative, `/`-separated) and the `-t` name pattern.
+fn js_selection(project: &TestProject, targets: &[Target]) -> (Vec<String>, Option<String>) {
+    let mut files: Vec<String> = targets
+        .iter()
+        .map(|t| t.file.strip_prefix(&project.dir).unwrap_or(&t.file).to_string_lossy().replace('\\', "/"))
+        .collect();
+    files.dedup();
+    // A whole file among the targets: its files are enough.
+    let pattern = (!targets.is_empty() && targets.iter().all(|t| !t.id.is_empty())).then(|| {
+        let names: Vec<String> = targets.iter().map(name_pattern).collect();
+        if names.len() == 1 { names[0].clone() } else { format!("(?:{})", names.join("|")) }
+    });
+    (files, pattern)
+}
+
+/// How to run tests under a debugger.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DebugPlan {
+    /// Run `command` with `env`; the test host waits, printing its process id (see [`testhost_pid`]),
+    /// until a debugger attaches (.NET: `VSTEST_HOST_DEBUG`).
+    Attach { command: TestCommand, env: Vec<(String, String)> },
+    /// Start Node on `program` with `args` under the debugger (Vitest, Jest), one test file at a time
+    /// and without timeouts, so a test stopped at a breakpoint doesn't fail.
+    Node { program: PathBuf, args: Vec<String>, cwd: PathBuf, report: PathBuf },
+}
+
+/// How to debug `targets` of `project` (all of it when empty); reports go into `dir` as for [`command`].
+pub fn debug_plan(project: &TestProject, targets: &[Target], dir: &Path, run: u64) -> Result<DebugPlan, String> {
+    match project.runner {
+        Runner::Dotnet => Ok(DebugPlan::Attach {
+            command: command(project, targets, dir, run),
+            env: vec![
+                ("VSTEST_HOST_DEBUG".into(), "1".into()),
+                // No `Debugger.Break()` once attached: stop at the user's breakpoints only.
+                ("VSTEST_DEBUG_NOBP".into(), "1".into()),
+            ],
+        }),
+        Runner::Vitest | Runner::Jest => {
+            let vitest = project.runner == Runner::Vitest;
+            let script = if vitest { "node_modules/vitest/vitest.mjs" } else { "node_modules/jest/bin/jest.js" };
+            let program = project.dir.ancestors().map(|d| d.join(script)).find(|p| p.is_file()).ok_or_else(|| {
+                format!("{}: {script} not found; install the project's packages (npm install)", project.name)
+            })?;
+            let report = dir.join(format!("hutaca-{run}.json"));
+            let out = report.to_string_lossy();
+            let mut args: Vec<String> = if vitest {
+                vec![
+                    "run".into(),
+                    "--reporter=default".into(),
+                    "--reporter=json".into(),
+                    format!("--outputFile.json={out}"),
+                    "--no-file-parallelism".into(),
+                    "--testTimeout=0".into(),
+                    "--hookTimeout=0".into(),
+                ]
+            } else {
+                vec![
+                    "--json".into(),
+                    format!("--outputFile={out}"),
+                    "--testLocationInResults".into(),
+                    "--runInBand".into(),
+                    // setTimeout's largest delay: Jest has no "no timeout".
+                    "--testTimeout=2147483647".into(),
+                ]
+            };
+            let (files, pattern) = js_selection(project, targets);
+            args.extend(files);
+            if let Some(pattern) = pattern {
+                args.extend(["-t".into(), pattern]);
+            }
+            Ok(DebugPlan::Node { program, args, cwd: project.dir.clone(), report })
+        }
+        Runner::Karma => Err(format!(
+            "{}: Karma tests run in a browser; debug them by attaching to the browser (Debug of a web configuration)",
+            project.name
+        )),
+    }
+}
+
+/// The test host's process id in `dotnet test` output under `VSTEST_HOST_DEBUG`:
+/// `Process Id: 6466, Name: dotnet`.
+pub fn testhost_pid(line: &str) -> Option<u32> {
+    let rest = line.trim_start().strip_prefix("Process Id:")?.trim_start();
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
 }
 
 /// vstest's `--filter`: a test by its full name, a class by its prefix (nested classes follow a `+`).
@@ -531,6 +611,76 @@ mod tests {
             .collect();
         assert_eq!(problems.len(), 1);
         assert_eq!((problems[0].line, problems[0].message.as_str()), (9, "; expected"));
+    }
+
+    #[test]
+    fn debug_plans() {
+        let dir = Path::new("/tmp/r");
+        let dotnet =
+            TestProject { name: "T".into(), runner: Runner::Dotnet, dir: "/w/T".into(), file: "/w/T/T.csproj".into() };
+        match debug_plan(&dotnet, &[], dir, 3).unwrap() {
+            DebugPlan::Attach { command: c, env } => {
+                assert_eq!(c, command(&dotnet, &[], dir, 3), "the same run, with the host waiting");
+                assert!(env.contains(&("VSTEST_HOST_DEBUG".into(), "1".into())), "{env:?}");
+            }
+            p => panic!("{p:?}"),
+        }
+
+        // The runner from the project's node_modules, or a parent's (workspaces hoist them).
+        let ws = tempfile::tempdir().unwrap();
+        let web = ws.path().join("apps/web");
+        std::fs::create_dir_all(web.join("src")).unwrap();
+        let vitest = TestProject {
+            name: "web".into(),
+            runner: Runner::Vitest,
+            dir: web.clone(),
+            file: web.join("package.json"),
+        };
+        let missing = debug_plan(&vitest, &[], dir, 1).unwrap_err();
+        assert!(missing.contains("npm install"), "{missing}");
+        let script = ws.path().join("node_modules/vitest/vitest.mjs");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(&script, "").unwrap();
+        let t = Target { file: web.join("src/a.test.ts"), id: "cart > adds".into(), kind: ItemKind::Test };
+        match debug_plan(&vitest, std::slice::from_ref(&t), dir, 4).unwrap() {
+            DebugPlan::Node { program, args, cwd, report } => {
+                assert_eq!(program, script);
+                assert_eq!(cwd, web);
+                assert_eq!(report, dir.join("hutaca-4.json"));
+                assert_eq!(args[0], "run");
+                for a in ["--no-file-parallelism", "--testTimeout=0", "src/a.test.ts", "-t", "^cart adds$"] {
+                    assert!(args.iter().any(|x| x == a), "{a} in {args:?}");
+                }
+                assert!(args.contains(&format!("--outputFile.json={}", report.display())), "{args:?}");
+            }
+            p => panic!("{p:?}"),
+        }
+
+        let jest_script = ws.path().join("node_modules/jest/bin/jest.js");
+        std::fs::create_dir_all(jest_script.parent().unwrap()).unwrap();
+        std::fs::write(&jest_script, "").unwrap();
+        let jest = TestProject { runner: Runner::Jest, ..vitest.clone() };
+        match debug_plan(&jest, &[], dir, 5).unwrap() {
+            DebugPlan::Node { program, args, .. } => {
+                assert_eq!(program, jest_script);
+                assert!(args.iter().any(|a| a == "--runInBand"), "{args:?}");
+                assert!(!args.iter().any(|a| a == "-t"), "everything: {args:?}");
+            }
+            p => panic!("{p:?}"),
+        }
+        let karma = TestProject { runner: Runner::Karma, ..vitest };
+        assert!(debug_plan(&karma, &[], dir, 6).unwrap_err().contains("browser"));
+    }
+
+    #[test]
+    fn reads_the_test_hosts_process_id() {
+        assert_eq!(testhost_pid("Process Id: 6466, Name: dotnet"), Some(6466));
+        assert_eq!(testhost_pid("  Process Id: 12, Name: testhost"), Some(12));
+        assert_eq!(
+            testhost_pid("Host debugging is enabled. Please attach debugger to testhost process to continue."),
+            None
+        );
+        assert_eq!(testhost_pid("Process Id: , Name: x"), None);
     }
 
     #[test]

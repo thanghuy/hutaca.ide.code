@@ -80,6 +80,64 @@ pub fn netcoredbg_launch(name: &str, dll: &Path, cwd: &Path, env: &BTreeMap<Stri
     })
 }
 
+/// `attach` arguments for a running .NET process (a test host waiting under `VSTEST_HOST_DEBUG`, or any
+/// app) under netcoredbg.
+pub fn netcoredbg_attach(name: &str, pid: u32) -> Value {
+    json!({
+        "name": name,
+        "type": "coreclr",
+        "request": "attach",
+        "processId": pid,
+        "justMyCode": true,
+    })
+}
+
+/// js-debug for Node programs rather than browsers: the same server, another `adapterID`.
+pub fn node_adapter(js_debug: AdapterSpec) -> AdapterSpec {
+    AdapterSpec { adapter_id: "pwa-node".into(), ..js_debug }
+}
+
+/// Paths js-debug never steps into: Node's internals and installed packages.
+const NODE_SKIP: [&str; 2] = ["<node_internals>/**", "**/node_modules/**"];
+
+/// `launch` arguments for `node program args…` under js-debug: child processes (Vitest's workers) are
+/// debugged too, and their output comes back as output events.
+pub fn js_debug_node_launch(
+    name: &str,
+    program: &Path,
+    args: &[String],
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+) -> Value {
+    json!({
+        "name": name,
+        "type": "pwa-node",
+        "request": "launch",
+        "program": program.display().to_string(),
+        "args": args,
+        "cwd": cwd.display().to_string(),
+        "env": env,
+        "console": "internalConsole",
+        "outputCapture": "std",
+        "autoAttachChildProcesses": true,
+        "sourceMaps": true,
+        "skipFiles": NODE_SKIP,
+    })
+}
+
+/// `attach` arguments for a running Node process whose inspector listens on `port` (on this machine).
+pub fn js_debug_node_attach(name: &str, port: u16) -> Value {
+    json!({
+        "name": name,
+        "type": "pwa-node",
+        "request": "attach",
+        "address": "127.0.0.1",
+        "port": port,
+        "sourceMaps": true,
+        "skipFiles": NODE_SKIP,
+    })
+}
+
 /// `launch` arguments for a web app opened in Chrome (or Edge) by js-debug.
 pub fn js_debug_launch(name: &str, url: &str, web_root: &Path) -> Value {
     json!({
