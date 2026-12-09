@@ -152,23 +152,30 @@ fn raw() -> Vec<Process> {
 
 #[cfg(target_os = "macos")]
 fn raw() -> Vec<Process> {
-    let Ok(out) = std::process::Command::new("ps").args(["-axww", "-o", "pid=,comm=,args="]).output() else {
-        return Vec::new();
+    // Two lists joined by id: macOS `ps` cuts every column but the last to a width, so the executable's
+    // path (`comm`) can't share a line with the command line.
+    let ps = |columns: &str, wide: bool| {
+        let mut cmd = std::process::Command::new("ps");
+        cmd.args([if wide { "-axww" } else { "-ax" }, "-o", columns]);
+        cmd.output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
     };
-    parse_ps(&String::from_utf8_lossy(&out.stdout))
+    parse_ps(&ps("pid=,ucomm=", false), &ps("pid=,args=", true))
 }
 
-/// `ps -o pid=,comm=,args=` lines: the id, the executable's path (no spaces on macOS for the programs that
-/// matter), then the command line.
-pub fn parse_ps(text: &str) -> Vec<Process> {
-    text.lines()
-        .filter_map(|line| {
-            let mut parts = line.trim_start().splitn(2, char::is_whitespace);
-            let pid = parts.next()?.parse().ok()?;
-            let rest = parts.next()?.trim_start();
-            let (comm, args) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
-            let name = comm.rsplit('/').next().unwrap_or(comm).to_string();
-            let command = args.trim().to_string();
+/// `ps -o pid=,ucomm=` (the executable's name, which may hold spaces) and `ps -o pid=,args=` (the command
+/// line), joined by process id.
+pub fn parse_ps(names: &str, commands: &str) -> Vec<Process> {
+    let split = |line: &str| -> Option<(u32, String)> {
+        let line = line.trim_start();
+        let (pid, rest) = line.split_once(char::is_whitespace)?;
+        Some((pid.parse().ok()?, rest.trim().to_string()))
+    };
+    let commands: std::collections::HashMap<u32, String> = commands.lines().filter_map(split).collect();
+    names
+        .lines()
+        .filter_map(split)
+        .filter_map(|(pid, name)| {
+            let command = commands.get(&pid).cloned().unwrap_or_default();
             let runtime = classify(&name, &command, false)?;
             Some(Process { pid, name, command, runtime })
         })
@@ -246,10 +253,10 @@ mod tests {
 
     #[test]
     fn reads_ps_and_win32_process_lines() {
-        let ps = "  412 /usr/local/bin/node /usr/local/bin/node node_modules/.bin/vite --port 5173\n\
-                  99 /bin/zsh -zsh\n\
-                  7001 /usr/local/share/dotnet/dotnet dotnet bin/Debug/net8.0/OneApi.dll\n";
-        let found = parse_ps(ps);
+        let names = "  412 node\n   99 zsh\n 7001 dotnet\n 7002 Google Chrome H\n";
+        let commands = "  412 /usr/local/bin/node node_modules/.bin/vite --port 5173\n   99 -zsh\n \
+                        7001 dotnet bin/Debug/net8.0/OneApi.dll\n 7002 /Applications/Google Chrome.app/x --type=gpu\n";
+        let found = parse_ps(names, commands);
         assert_eq!(
             found.iter().map(|p| (p.pid, p.name.as_str(), p.runtime)).collect::<Vec<_>>(),
             [(412, "node", Runtime::Node), (7001, "dotnet", Runtime::DotNet)]
@@ -281,10 +288,18 @@ mod tests {
         let Some(node) = crate::util::which("node") else { return };
         let mut child = std::process::Command::new(node).args(["-e", "setTimeout(() => {}, 20000)"]).spawn().unwrap();
         let found = list();
+        // What macOS uses, checked against this system's `ps`.
+        let ps = |columns: &str| {
+            let out = std::process::Command::new("ps").args(["-axww", "-o", columns]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let by_ps = parse_ps(&ps("pid=,ucomm="), &ps("pid=,args="));
         let _ = child.kill();
         let _ = child.wait();
         let me = found.iter().find(|p| p.pid == child.id()).expect("the node process");
         assert_eq!(me.runtime, Runtime::Node);
         assert!(me.command.contains("setTimeout"), "{}", me.command);
+        let me = by_ps.iter().find(|p| p.pid == child.id()).expect("the node process, by ps");
+        assert!(me.name == "node" && me.command.contains("setTimeout"), "{me:?}");
     }
 }
