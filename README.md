@@ -156,7 +156,7 @@ cargo test --workspace     # test các crate, cả test với language server th
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-CI kiểm tra bảo mật (`.github/workflows/security.yml`): `cargo audit`, CodeQL, gitleaks, zizmor, dependency review, và quét `hutaca.exe` + bộ cài bằng Microsoft Defender.
+CI chỉ có hai pipeline: `.github/workflows/ci.yml` chạy unit test (fmt, clippy, `cargo test`) trên Linux, macOS, Windows cho mỗi push lên `main` và mỗi pull request; `.github/workflows/release.yml` build file chạy và bộ cài (tag `v*`, hoặc chạy tay trong tab Actions).
 
 Kiến trúc: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design system (màu, chữ, khoảng cách, icon, component): [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md), xem trực tiếp bằng `cargo run -p hutaca-ide -- --design-system`. Danh sách việc (đã làm / sẽ làm): [docs/TASKS.md](docs/TASKS.md).
 

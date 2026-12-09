@@ -65,11 +65,18 @@ pub fn path_for(cwd: &Path) -> OsString {
 }
 
 pub fn shell_command(command: &str) -> Command {
-    if cfg!(windows) {
+    #[cfg(windows)]
+    {
+        // cmd.exe reads its command line itself and knows no `\"` escapes, which
+        // `arg` would add around every quoted path. `/S /C "…"`: cmd takes off the
+        // outer quotes and runs the rest as typed.
+        use std::os::windows::process::CommandExt;
         let mut c = Command::new("cmd");
-        c.arg("/C").arg(command);
+        c.raw_arg("/D /S /C").raw_arg(format!("\"{command}\""));
         c
-    } else {
+    }
+    #[cfg(not(windows))]
+    {
         let mut c = Command::new("sh");
         c.arg("-c").arg(command);
         c

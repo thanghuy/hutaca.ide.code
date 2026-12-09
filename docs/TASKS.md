@@ -17,7 +17,7 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] CI: fmt, clippy, test, build release trên Ubuntu, macOS, Windows — xanh cả ba
 - [~] Release theo tag `v*` (Linux, macOS x64/arm64, Windows) — workflow có sẵn, chưa tag lần nào
 - [~] Bảo mật bản phát hành ([SECURITY.md](SECURITY.md)): exe có thông tin phiên bản + manifest `asInvoker`; dừng tiến trình bằng Job Object thay `taskkill`; `SHA256SUMS.txt`, chứng thực nguồn gốc build, SBOM; script cài debugger kiểm tra SHA-256 và cài offline được
-- [~] CI bảo mật: `cargo audit`, CodeQL, gitleaks, zizmor, dependency review, quét Defender exe + bộ cài; Dependabot
+- [x] CI gọn: chỉ unit test (`ci.yml`) và build bản phát hành (`release.yml`, có quét Defender); Dependabot. Bỏ pipeline bảo mật riêng (cargo audit chạy tay)
 - [~] Bộ cài MSI (wixl) và bộ cài Inno không nén, vì gateway Skyhigh/Trellix chặn bộ cài nén (`BehavesLike.Win32.ObfuscatedPoly`)
 - [ ] Ký số Authenticode (SignPath, bước có sẵn trong `release.yml`, bật bằng biến `SIGNPATH_ORGANIZATION_ID`)
 - [ ] Workspace Trust: chưa chạy `tsc`/language server/debugger trong `node_modules` của thư mục lạ cho tới khi người dùng tin cậy

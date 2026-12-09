@@ -21,14 +21,26 @@ fn discovered(runner: Runner) -> ProjectTests {
     TestCache::default().discover(&files).into_iter().find(|p| p.project.runner == runner).expect("test project")
 }
 
+/// `line` for the shell, as `hutaca_runner::shell_command` builds it.
+fn shell_command(line: &str) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut c = Command::new("cmd");
+        c.raw_arg("/D /S /C").raw_arg(format!("\"{line}\""));
+        c
+    }
+    #[cfg(not(windows))]
+    {
+        let mut c = Command::new("sh");
+        c.arg("-c").arg(line);
+        c
+    }
+}
+
 /// Runs `line` in a shell in `dir`; its standard output.
 fn shell(dir: &Path, line: &str) -> String {
-    let out = if cfg!(windows) {
-        Command::new("cmd").args(["/C", line]).current_dir(dir).output()
-    } else {
-        Command::new("sh").args(["-c", line]).current_dir(dir).output()
-    }
-    .unwrap();
+    let out = shell_command(line).current_dir(dir).output().unwrap();
     assert!(
         out.status.success(),
         "{line}: {}\n{}",
@@ -169,12 +181,7 @@ fn dotnet_lists_what_hutaca_finds() {
 fn run(project: &ProjectTests, targets: &[Target], out: &Path) -> Vec<(String, Outcome)> {
     let dir = tempfile::tempdir().unwrap();
     let cmd = testrun::command(&project.project, targets, dir.path(), 1);
-    let output = if cfg!(windows) {
-        Command::new("cmd").args(["/C", &cmd.command]).current_dir(out).output()
-    } else {
-        Command::new("sh").args(["-c", &cmd.command]).current_dir(out).output()
-    }
-    .unwrap();
+    let output = shell_command(&cmd.command).current_dir(out).output().unwrap();
     let text = String::from_utf8_lossy(&output.stdout);
     let report = testrun::read_report(&project.project, &cmd, &text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     let mut rows: Vec<(String, Outcome)> = report

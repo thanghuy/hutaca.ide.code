@@ -558,7 +558,10 @@ mod tests {
         let c = command(&vitest, &[t("src/a.test.ts", "cart > adds %i (x)", ItemKind::Test)], dir, 2);
         assert_eq!(
             c.command,
-            "npx vitest run --reporter=default --reporter=json --outputFile.json=\"/tmp/r/hutaca-2.json\" \"src/a.test.ts\" -t \"^cart adds .* \\(x\\)$\""
+            format!(
+                "npx vitest run --reporter=default --reporter=json --outputFile.json=\"{}\" \"src/a.test.ts\" -t \"^cart adds .* \\(x\\)$\"",
+                dir.join("hutaca-2.json").display()
+            )
         );
         let c = command(
             &vitest,
@@ -573,7 +576,7 @@ mod tests {
         let jest = TestProject { runner: Runner::Jest, ..vitest.clone() };
         assert_eq!(
             command(&jest, &[], dir, 5).command,
-            "npx jest --json --outputFile=\"/tmp/r/hutaca-5.json\" --testLocationInResults"
+            format!("npx jest --json --outputFile=\"{}\" --testLocationInResults", dir.join("hutaca-5.json").display())
         );
         let karma = TestProject { runner: Runner::Karma, ..vitest };
         assert_eq!(
