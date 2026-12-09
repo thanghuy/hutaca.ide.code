@@ -4,7 +4,7 @@ members = ["crates/rpc", "crates/text", "crates/core", "crates/lsp", "crates/dap
 default-members = ["crates/app", "crates/rpc", "crates/text", "crates/core", "crates/lsp", "crates/dap", "crates/runner", "crates/term"]
 
 [workspace.package]
-version = "0.1.2"
+version = "0.1.4"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/thanghuy/hutaca.ide.code"

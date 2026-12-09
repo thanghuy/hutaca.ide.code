@@ -1078,7 +1078,7 @@ checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
 
 [[package]]
 name = "hutaca-core"
-version = "0.1.2"
+version = "0.1.4"
 dependencies = [
  "hutaca-text",
  "ignore",
@@ -1093,7 +1093,7 @@ dependencies = [
 
 [[package]]
 name = "hutaca-dap"
-version = "0.1.2"
+version = "0.1.4"
 dependencies = [
  "crossbeam-channel",
  "hutaca-core",
@@ -1105,7 +1105,7 @@ dependencies = [
 
 [[package]]
 name = "hutaca-ide"
-version = "0.1.2"
+version = "0.1.4"
 dependencies = [
  "crossbeam-channel",
  "eframe",
@@ -1126,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "hutaca-lsp"
-version = "0.1.2"
+version = "0.1.4"
 dependencies = [
  "crossbeam-channel",
  "hutaca-core",
@@ -1137,14 +1137,14 @@ dependencies = [
 
 [[package]]
 name = "hutaca-rpc"
-version = "0.1.2"
+version = "0.1.4"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "hutaca-runner"
-version = "0.1.2"
+version = "0.1.4"
 dependencies = [
  "crossbeam-channel",
  "hutaca-core",
@@ -1154,7 +1154,7 @@ dependencies = [
 
 [[package]]
 name = "hutaca-term"
-version = "0.1.2"
+version = "0.1.4"
 dependencies = [
  "hutaca-core",
  "portable-pty",
@@ -1163,7 +1163,7 @@ dependencies = [
 
 [[package]]
 name = "hutaca-text"
-version = "0.1.2"
+version = "0.1.4"
 dependencies = [
  "fancy-regex",
  "serde_json",
