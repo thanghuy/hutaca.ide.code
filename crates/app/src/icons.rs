@@ -201,7 +201,11 @@ pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
             let down = icon == Icon::StepInto;
             let (top, bottom) = (c.y - s * 0.3, c.y + s * 0.08);
             painter.line_segment([pos2(c.x, top), pos2(c.x, bottom)], stroke);
-            if down { head(pos2(c.x, bottom), vec2(0.0, 1.0)) } else { head(pos2(c.x, top), vec2(0.0, -1.0)) }
+            if down {
+                head(pos2(c.x, bottom), vec2(0.0, 1.0))
+            } else {
+                head(pos2(c.x, top), vec2(0.0, -1.0))
+            }
             painter.circle_stroke(pos2(c.x, c.y + s * 0.3), s * 0.05, stroke);
         }
         Icon::Clear => {
