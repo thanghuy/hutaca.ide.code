@@ -24,16 +24,14 @@ Tất cả tài liệu của một việc nằm trong `docs/work/<YYYYMMDD-slug>
 
 ## Dùng
 
-Trong Claude Code, ở thư mục repo:
+Một lệnh duy nhất trong Claude Code, ở thư mục repo:
 
 ```
 /flow Thanh tab cuộn ngang khi quá nhiều tab
-/flow bug Ctrl+S trên Windows ghi CRLF thành LF
-/flow from=test 20261209-tab-scroll
-/flow status 20261209-tab-scroll
+/flow Ctrl+S trên Windows ghi CRLF thành LF
 ```
 
-Gọi riêng một bước cũng được: "dùng agent `qc` duyệt `docs/work/20261209-tab-scroll`".
+`/flow` tự nhận biết: tính năng thì chạy từ BA; bug thì chạy FIXBUG → TEST → QC; tên một việc đang dở trong `docs/work/` thì chạy tiếp từ bước còn thiếu. Lệnh chạy một mạch tới khi QC PASS (hoặc hết 3 vòng sửa), tự chọn giả định mặc định cho câu hỏi mở thay vì dừng hỏi, rồi commit và báo kết quả kèm các giả định đã chọn.
 
 ## Cổng chất lượng
 

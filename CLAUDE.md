@@ -4,7 +4,7 @@ IDE Rust (egui) để chạy và debug web (Angular/React) và C#. Kiến trúc:
 
 ## Quy trình làm việc
 
-Tính năng, thay đổi hành vi và bug đi theo flow **BA → SPEC → DEV → TEST → QC → FIXBUG** (`docs/WORKFLOW.md`), mỗi bước là một subagent trong `.claude/agents/` (`ba`, `spec`, `dev`, `test`, `qc`, `fixbug`). Chạy cả chuỗi bằng `/flow <yêu cầu>` hoặc `/flow bug <mô tả>`. Tài liệu của mỗi việc ở `docs/work/<YYYYMMDD-slug>/`. Sửa vặt (typo, một dòng tài liệu) không cần flow.
+Tính năng, thay đổi hành vi và bug đi theo flow **BA → SPEC → DEV → TEST → QC → FIXBUG** (`docs/WORKFLOW.md`), mỗi bước là một subagent trong `.claude/agents/` (`ba`, `spec`, `dev`, `test`, `qc`, `fixbug`). Chỉ cần một lệnh `/flow <mô tả việc>`: tự nhận biết tính năng hay bug, chạy hết các bước rồi commit. Tài liệu của mỗi việc ở `docs/work/<YYYYMMDD-slug>/`. Sửa vặt (typo, một dòng tài liệu) không cần flow.
 
 ## Lệnh
 

@@ -160,7 +160,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 CI có ba pipeline: `.github/workflows/ci.yml` chạy unit test (fmt, clippy, `cargo test`) trên Linux, macOS, Windows cho mỗi push lên `main` và mỗi pull request; `.github/workflows/release.yml` build file chạy và bộ cài (tag `v*`, hoặc chạy tay trong tab Actions); `.github/workflows/security-audit.yml` để Claude rà bảo mật mã nguồn bằng skill security-audit của Cloudflare (mỗi pull request, hằng tuần, hoặc chạy tay; xem [docs/SECURITY.md](docs/SECURITY.md#3-kiểm-tra-bảo-mật)).
 
-Quy trình làm việc với Claude Code (BA → SPEC → DEV → TEST → QC → FIXBUG, lệnh `/flow`): [docs/WORKFLOW.md](docs/WORKFLOW.md). Kiến trúc: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design system (màu, chữ, khoảng cách, icon, component): [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md), xem trực tiếp bằng `cargo run -p hutaca-ide -- --design-system`. Danh sách việc (đã làm / sẽ làm): [docs/TASKS.md](docs/TASKS.md).
+Quy trình làm việc với Claude Code (BA → SPEC → DEV → TEST → QC → FIXBUG, một lệnh `/flow <mô tả việc>`): [docs/WORKFLOW.md](docs/WORKFLOW.md). Kiến trúc: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design system (màu, chữ, khoảng cách, icon, component): [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md), xem trực tiếp bằng `cargo run -p hutaca-ide -- --design-system`. Danh sách việc (đã làm / sẽ làm): [docs/TASKS.md](docs/TASKS.md).
 
 ## English
 
