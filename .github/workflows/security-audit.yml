@@ -1,0 +1,214 @@
+name: Security audit
+
+# Claude audits the code with Cloudflare's security-audit skill
+# (https://github.com/cloudflare/security-audit-skill): reconnaissance, hunting,
+# independent validation of every candidate, findings.json checked against the
+# skill's schema. See docs/SECURITY.md, section 3.
+#
+# - Pull request: quick audit of the files the pull request changes.
+# - Weekly (Monday) and by hand: audit of the whole repository.
+#
+# Needs secret ANTHROPIC_API_KEY (or CLAUDE_CODE_OAUTH_TOKEN). Without it the job
+# skips, as on pull requests from forks and Dependabot, which get no secrets.
+on:
+  pull_request:
+    paths:
+      - "crates/**"
+      - "scripts/**"
+      - "packaging/**"
+      - "tools/**"
+      - ".github/workflows/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+  schedule:
+    - cron: "17 2 * * 1"
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: "quick: one pass. standard: the full workflow. deep: more passes, costs the most"
+        type: choice
+        options: [quick, standard, deep]
+        default: standard
+      scope:
+        description: "Paths to audit, space separated (empty: the whole repository)"
+        type: string
+        default: ""
+      fail_on:
+        description: "Fail on a confirmed finding of this severity or above"
+        type: choice
+        options: [critical, high, medium, low, informational, none]
+        default: high
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-audit-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The skill, pinned to a commit: a new version is a reviewed change to this line.
+  SKILL_REPO: cloudflare/security-audit-skill
+  SKILL_REF: c1c8a8c1471069fb0e188eeaff69b8e8db6564a8
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 90 || 345 }}
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' || secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+    steps:
+      - name: No Claude credentials
+        if: env.HAS_KEY != 'true'
+        run: |
+          echo "::notice::Security audit skipped: add secret ANTHROPIC_API_KEY (or CLAUDE_CODE_OAUTH_TOKEN) to run it."
+
+      - uses: actions/checkout@v7
+        if: env.HAS_KEY == 'true'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The security-audit skill
+        if: env.HAS_KEY == 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.SKILL_REPO }}
+          ref: ${{ env.SKILL_REF }}
+          path: .security-audit-skill
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        if: env.HAS_KEY == 'true'
+        with:
+          node-version: 22
+
+      - name: Plan
+        id: plan
+        if: env.HAS_KEY == 'true'
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          IN_PROFILE: ${{ inputs.profile }}
+          IN_SCOPE: ${{ inputs.scope }}
+          IN_FAIL_ON: ${{ inputs.fail_on }}
+        run: |
+          # The skill lives and writes outside the checkout: it audits the checkout, it never changes it.
+          OUT="$RUNNER_TEMP/security-audit"
+          SKILL_DIR="$RUNNER_TEMP/security-audit-skill/skills/security-audit"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+          echo "SKILL_DIR=$SKILL_DIR" >> "$GITHUB_ENV"
+          mv .security-audit-skill "$RUNNER_TEMP/security-audit-skill"
+          mkdir -p "$OUT"
+          # The skill's own validator tests: a broken checkout of the skill stops here.
+          node --test "$SKILL_DIR"/validate-findings.test.cjs "$SKILL_DIR"/validate-coverage-ledger.test.cjs > /dev/null
+
+          IN_SCOPE="$(printf '%s' "$IN_SCOPE" | tr -d '\r\n')"
+          case "$EVENT" in
+            pull_request)
+              profile=quick
+              scope="Only the changes between base commit $BASE_SHA and head commit $HEAD_SHA (git diff $BASE_SHA...$HEAD_SHA), and the code paths they reach. Everything else is out_of_scope."
+              fail_on=high ;;
+            workflow_dispatch)
+              profile="$IN_PROFILE"
+              if [ -n "$IN_SCOPE" ]; then scope="Only these paths: $IN_SCOPE. Everything else is out_of_scope."; else scope="The whole repository."; fi
+              fail_on="$IN_FAIL_ON" ;;
+            *)
+              profile=standard
+              scope="The whole repository."
+              fail_on=high ;;
+          esac
+          {
+            echo "profile=$profile"
+            echo "scope=$scope"
+            echo "fail_on=$fail_on"
+            echo "head=$HEAD_SHA"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Audit
+        if: env.HAS_KEY == 'true'
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          # Claude's text and log can quote a vulnerability: keep them out of the public summary.
+          display_report: false
+          show_full_output: false
+          prompt: |
+            Run a security audit of this repository (${{ github.repository }}, commit ${{ steps.plan.outputs.head }})
+            in FULL AUDIT MODE of the security-audit skill. This is a non-interactive CI job: nobody can answer
+            questions, so never ask; decide and record the decision in run-metadata.json.
+
+            1. Read ${{ env.SKILL_DIR }}/SKILL.md and follow it, with its companion files in that directory.
+            2. Setup values:
+               - Skill directory: ${{ env.SKILL_DIR }}
+               - Target: ${{ github.workspace }}
+               - Repo name: ${{ github.repository }}
+               - Output directory: ${{ env.OUT }} (already created, outside the target; write every run file there)
+               - Source ref: ${{ steps.plan.outputs.head }}, clean worktree
+               - Profile: ${{ steps.plan.outputs.profile }}
+               - Scope: ${{ steps.plan.outputs.scope }}
+               - Budget: none set
+            3. Execution boundary: this runner has NO OS-enforced sandbox. Do not build, test or run any code of
+               the target (no cargo, npm, scripts, binaries). Audit from source only; a lead that needs execution
+               to decide stays needs_validation with that exact unresolved fact. Do not contact any network service.
+            4. The only commands you may run are read-only git (log, show, diff, ls-files, rev-parse), mkdir under
+               the output directory, and the skill's two validators:
+                 node ${{ env.SKILL_DIR }}/validate-coverage-ledger.cjs ${{ env.OUT }}/coverage-ledger.json
+                 node ${{ env.SKILL_DIR }}/validate-findings.cjs ${{ env.OUT }}/findings.json
+            5. Finish in one of the skill's two terminal states, with run_status "complete" or "incomplete" in
+               run-metadata.json. Never modify files in the target.
+          claude_args: |
+            --permission-mode default
+            --allowedTools "Read,Glob,Grep,Agent,Task,TodoWrite,Write(/${{ env.OUT }}/**),Edit(/${{ env.OUT }}/**),Bash(git log:*),Bash(git show:*),Bash(git diff:*),Bash(git ls-files:*),Bash(git rev-parse:*),Bash(mkdir -p ${{ env.OUT }}/:*),Bash(node ${{ env.SKILL_DIR }}/validate-coverage-ledger.cjs:*),Bash(node ${{ env.SKILL_DIR }}/validate-findings.cjs:*)"
+            --disallowedTools "WebFetch,WebSearch"
+
+      # Checked again here, by this job rather than by Claude.
+      - name: Validate the audit output
+        if: env.HAS_KEY == 'true' && !cancelled()
+        run: |
+          status=0
+          node "$SKILL_DIR/validate-coverage-ledger.cjs" "$OUT/coverage-ledger.json" || status=1
+          node "$SKILL_DIR/validate-findings.cjs" "$OUT/findings.json" || status=1
+          exit $status
+
+      - name: Gate
+        if: env.HAS_KEY == 'true' && !cancelled()
+        run: node scripts/security-audit-gate.cjs "$OUT" --fail-on "${{ steps.plan.outputs.fail_on }}"
+
+      # The report describes vulnerabilities that are not fixed yet. On a public repository anyone
+      # signed in to GitHub can download an artifact, so the report is uploaded encrypted with
+      # secret SECURITY_AUDIT_REPORT_PASSPHRASE, in clear only on a private repository, otherwise not at all.
+      - name: Package the report
+        id: report
+        if: env.HAS_KEY == 'true' && !cancelled()
+        env:
+          PASSPHRASE: ${{ secrets.SECURITY_AUDIT_REPORT_PASSPHRASE }}
+          PRIVATE_REPO: ${{ github.event.repository.private }}
+        run: |
+          [ -n "$(ls -A "$OUT")" ] || { echo "No audit output to upload."; exit 0; }
+          mkdir -p "$RUNNER_TEMP/report"
+          tar -czf "$RUNNER_TEMP/report/security-audit.tar.gz" -C "$OUT" .
+          if [ -n "$PASSPHRASE" ]; then
+            printf '%s' "$PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 \
+              --symmetric --cipher-algo AES256 -o "$RUNNER_TEMP/report/security-audit.tar.gz.gpg" \
+              "$RUNNER_TEMP/report/security-audit.tar.gz"
+            rm "$RUNNER_TEMP/report/security-audit.tar.gz"
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+          elif [ "$PRIVATE_REPO" = "true" ]; then
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Audit report not uploaded: this repository is public. Add secret SECURITY_AUDIT_REPORT_PASSPHRASE to upload it encrypted."
+          fi
+
+      - uses: actions/upload-artifact@v7
+        if: steps.report.outputs.upload == 'true' && !cancelled()
+        with:
+          name: security-audit-report
+          path: ${{ runner.temp }}/report/
+          retention-days: 14

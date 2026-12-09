@@ -59,7 +59,30 @@ Kết quả thử ở mạng có Skyhigh/Trellix (bản 0.1.2): **MSI tải về
 
 ## 3. Kiểm tra bảo mật
 
-Không còn pipeline bảo mật riêng: CI chỉ giữ unit test (`ci.yml`) và build bản phát hành (`release.yml`). Muốn kiểm tra thì chạy tay:
+### Pipeline `security-audit.yml` (Claude + skill security-audit của Cloudflare)
+
+Claude rà mã nguồn theo skill [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) (ghim theo commit trong `SKILL_REF`): trinh sát kiến trúc và ranh giới tin cậy, săn lỗi theo coverage ledger, mỗi nghi vấn được một agent khác cố bác bỏ, kết quả ghi vào `findings.json` và kiểm bằng validator của skill.
+
+| Khi nào | Phạm vi | Profile |
+|---|---|---|
+| Pull request (đổi `crates/`, `scripts/`, `packaging/`, `tools/`, workflow, `Cargo.*`) | Chỉ phần PR thay đổi | `quick` |
+| Thứ Hai hằng tuần | Cả repo | `standard` |
+| Chạy tay (Actions → Security audit → Run workflow) | Cả repo hoặc các đường dẫn chọn | `quick` / `standard` / `deep` |
+
+- **Fail** khi có lỗ hổng `confirmed` từ mức `high` trở lên (chạy tay chọn được mức khác), hoặc khi audit không ra `findings.json` hợp lệ. `needs_validation` không làm fail.
+- Claude **chỉ đọc mã**: không build, không chạy test hay script của repo (runner không có sandbox như skill yêu cầu), không truy cập mạng; chỉ được chạy `git` đọc, `mkdir` và hai validator. Nghi vấn cần chạy code mới kết luận được thì để `needs_validation`.
+- Log và Step Summary chỉ có **số lượng** theo mức độ, không có chi tiết, vì repo public.
+- Cần secret `ANTHROPIC_API_KEY` (hoặc `CLAUDE_CODE_OAUTH_TOKEN`); không có thì job bỏ qua (PR từ fork và Dependabot cũng vậy vì không nhận secret). Tùy chọn: secret `SECURITY_AUDIT_REPORT_PASSPHRASE` để tải báo cáo (xem dưới).
+- **Báo cáo** (`REPORT.md`, `FINDINGS-DETAIL.md`, `NEEDS-VALIDATION.md`, `findings.json`…): artifact của repo public ai đăng nhập GitHub cũng tải được, nên báo cáo chỉ được tải lên **khi đã mã hóa** bằng `SECURITY_AUDIT_REPORT_PASSPHRASE` (repo private thì tải bản thường). Giải mã:
+  ```bash
+  gpg -d security-audit.tar.gz.gpg | tar -xz
+  ```
+- Chi phí: mỗi lần chạy dùng nhiều agent con (tính theo API). `deep` tốn nhất; nếu chi phí PR cao, bỏ trigger `pull_request` trong workflow.
+- Lỗ hổng tìm được: sửa qua *Security advisory* riêng tư, đừng mở issue công khai.
+
+### Kiểm tra khác
+
+CI còn unit test (`ci.yml`) và build bản phát hành (`release.yml`). Chạy tay:
 
 - `cargo audit`: lỗ hổng đã biết trong thư viện Rust (RustSec).
 - `release.yml` vẫn quét Microsoft Defender trước khi phát hành, và nếu có secret `VIRUSTOTAL_API_KEY` thì gửi mọi file lên VirusTotal (~70 engine; link báo cáo trong log).
