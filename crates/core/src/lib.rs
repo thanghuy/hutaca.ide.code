@@ -13,6 +13,7 @@ pub mod highlight;
 pub mod lang;
 pub mod ports;
 pub mod problems;
+pub mod processes;
 pub mod search;
 pub mod testing;
 pub mod testrun;

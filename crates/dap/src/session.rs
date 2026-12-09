@@ -314,11 +314,20 @@ impl DebugSession {
 
     /// Ends the session and the program being debugged.
     pub fn stop(&self) {
+        self.disconnect(true);
+    }
+
+    /// Ends the session and leaves the program running: for a process the debugger attached to.
+    pub fn detach(&self) {
+        self.disconnect(false);
+    }
+
+    fn disconnect(&self, terminate: bool) {
         let clients: Vec<_> = self.inner.clients.lock().unwrap().clone();
         let answers: Vec<_> = clients
             .iter()
             .rev()
-            .map(|c| c.send_request("disconnect", json!({"terminateDebuggee": true, "restart": false})))
+            .map(|c| c.send_request("disconnect", json!({"terminateDebuggee": terminate, "restart": false})))
             .collect();
         for a in answers {
             let _ = a.recv_timeout(Duration::from_secs(2));

@@ -108,6 +108,8 @@ pub(crate) struct TestRow {
     pub status: RowStatus,
     /// What its Run button runs.
     pub scope: crate::app::TestScope,
+    /// A Karma project's: runs in a browser, so it can't be debugged.
+    pub karma: bool,
 }
 
 /// The rows of the Test Explorer: each project, then (for JavaScript) each file, then classes or
@@ -126,11 +128,12 @@ pub(crate) fn test_rows(app: &HutacaApp) -> Vec<TestRow> {
         folded: &'a dyn Fn(&str) -> bool,
         filtering: bool,
         app: &'a HutacaApp,
+        karma: bool,
     }
 
     /// Rows for `list`; the statuses of the tests shown.
     fn items(list: &[TestItem], path: &Path, depth: usize, ctx: &RowContext, out: &mut Vec<TestRow>) -> Vec<RowStatus> {
-        let RowContext { filter, folded, filtering, app } = ctx;
+        let RowContext { filter, folded, filtering, app, karma } = ctx;
         let mut statuses = Vec::new();
         for it in list {
             match it.kind {
@@ -168,6 +171,7 @@ pub(crate) fn test_rows(app: &HutacaApp) -> Vec<TestRow> {
                         skip: it.skip,
                         status,
                         scope: TestScope::Node { path: path.to_path_buf(), id: it.id.clone() },
+                        karma: *karma,
                     });
                 }
                 ItemKind::Group => {
@@ -188,6 +192,7 @@ pub(crate) fn test_rows(app: &HutacaApp) -> Vec<TestRow> {
                         skip: it.skip,
                         status: RowStatus::of_group(&inner),
                         scope: TestScope::Node { path: path.to_path_buf(), id: it.id.clone() },
+                        karma: *karma,
                     });
                     statuses.extend(inner);
                     if !is_folded {
@@ -204,7 +209,8 @@ pub(crate) fn test_rows(app: &HutacaApp) -> Vec<TestRow> {
         if !filter.allows_runner(p.project.runner) {
             continue;
         }
-        let ctx = RowContext { filter: &filter, folded: &folded, filtering, app };
+        let karma = p.project.runner == Runner::Karma;
+        let ctx = RowContext { filter: &filter, folded: &folded, filtering, app, karma };
         let mut children = Vec::new();
         let mut statuses = Vec::new();
         for f in &p.files {
@@ -230,6 +236,7 @@ pub(crate) fn test_rows(app: &HutacaApp) -> Vec<TestRow> {
                 skip: false,
                 status: RowStatus::of_group(&inner),
                 scope: TestScope::Node { path: f.path.clone(), id: String::new() },
+                karma,
             });
             statuses.extend(inner);
             if !folded(&key) {
@@ -250,6 +257,7 @@ pub(crate) fn test_rows(app: &HutacaApp) -> Vec<TestRow> {
             skip: false,
             status: RowStatus::of_group(&statuses),
             scope: TestScope::Project(p.project.dir.clone()),
+            karma,
         });
         if !folded(&key) {
             out.extend(children);
@@ -405,6 +413,7 @@ impl HutacaApp {
         let popup_open = self.list.is_some()
             || self.quick_open.is_some()
             || self.palette.is_some()
+            || self.attach.is_some()
             || self.confirm_close.is_some()
             || self.prompt.is_some()
             || self.confirm_delete.is_some()
@@ -563,6 +572,7 @@ impl HutacaApp {
                 self.list = None;
                 self.quick_open = None;
                 self.palette = None;
+                self.attach = None;
                 self.confirm_close = None;
                 self.prompt = None;
                 self.confirm_delete = None;
@@ -1450,7 +1460,9 @@ impl HutacaApp {
                     ));
                 }
                 if let Some(run) = &self.tests.run {
-                    ui.label(small(format!("Running {}…", run.label.trim_start_matches("Tests: ")), theme::WARNING));
+                    let verb = if run.debug { "Debugging" } else { "Running" };
+                    let name = run.label.trim_start_matches("Tests: ");
+                    ui.label(small(format!("{verb} {name}…"), theme::WARNING));
                 }
             });
             if let Some(e) = &self.tests.error {
@@ -1506,15 +1518,32 @@ impl HutacaApp {
             let run_rect = Rect::from_center_size(egui::pos2(rect.right() - 22.0, rect.center().y), vec2(22.0, 22.0));
             let mut meta_right = rect.right() - 12.0;
             let mut run_clicked = false;
+            let mut debug_clicked = false;
             if !running {
                 // Always there, so a click lands on it even before the row shows it.
                 let run = ui.interact(run_rect, ui.scope_id().with(("run-test", &row.scope)), Sense::click());
-                if hovered || run.hovered() {
+                let debug_rect = run_rect.translate(vec2(-22.0, 0.0));
+                let can_debug = self.debug.is_none() && !row.karma;
+                let debug = ui.interact(
+                    debug_rect,
+                    ui.scope_id().with(("debug-test", &row.scope)),
+                    if can_debug { Sense::click() } else { Sense::hover() },
+                );
+                if hovered || run.hovered() || debug.hovered() {
                     let color = if run.hovered() { theme::SUCCESS } else { theme::SUCCESS.gamma_multiply(0.8) };
                     icons::paint(ui.painter(), Icon::Run, run_rect.shrink(4.0), color);
                     meta_right = run_rect.left() - 4.0;
+                    if can_debug {
+                        let color = if debug.hovered() { theme::ACTION_DEBUG } else { theme::TEXT_WEAK };
+                        icons::paint(ui.painter(), Icon::Debug, debug_rect.shrink(4.0), color);
+                        meta_right = debug_rect.left() - 4.0;
+                    }
                 }
                 run_clicked = run.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Run").clicked();
+                if can_debug {
+                    debug_clicked =
+                        debug.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Debug").clicked();
+                }
             }
             let meta_galley = ui.painter().layout_no_wrap(
                 row.meta.clone(),
@@ -1548,6 +1577,11 @@ impl HutacaApp {
                     a.push(Action::SelectTest { path: path.clone(), id: id.clone(), line: None });
                 }
                 a.push(Action::RunTests(row.scope.clone()));
+            } else if debug_clicked {
+                if let RowTarget::Test { path, id, .. } = &row.target {
+                    a.push(Action::SelectTest { path: path.clone(), id: id.clone(), line: None });
+                }
+                a.push(Action::DebugTests(row.scope.clone()));
             } else if resp.clicked() {
                 match &row.target {
                     RowTarget::Fold(key) => a.push(Action::ToggleTestRow(key.clone())),
@@ -1701,12 +1735,26 @@ impl HutacaApp {
                     }
                     let running = self.tests.run.is_some();
                     let label = if result.is_some() { "Run again" } else { "Run" };
-                    if ui
-                        .add_enabled(!running, primary_button(label).min_size(vec2(ui.available_width(), 28.0)))
-                        .clicked()
-                    {
-                        a.push(Action::RunTests(TestScope::Node { path: path.to_path_buf(), id: id.to_string() }));
-                    }
+                    let scope = TestScope::Node { path: path.to_path_buf(), id: id.to_string() };
+                    ui.columns(2, |cols| {
+                        let w = cols[0].available_width();
+                        if cols[0].add_enabled(!running, primary_button(label).min_size(vec2(w, 28.0))).clicked() {
+                            a.push(Action::RunTests(scope.clone()));
+                        }
+                        let w = cols[1].available_width();
+                        let debug = egui::Button::new("Debug").min_size(vec2(w, 28.0));
+                        let karma = project.project.runner == hutaca_core::testing::Runner::Karma;
+                        let can_debug = !running && self.debug.is_none() && !karma;
+                        let resp = cols[1].add_enabled(can_debug, debug);
+                        let resp = if karma {
+                            resp.on_disabled_hover_text("Karma tests run in a browser: debugging isn't supported")
+                        } else {
+                            resp.on_hover_text("Run under the debugger: stops at breakpoints")
+                        };
+                        if resp.clicked() {
+                            a.push(Action::DebugTests(scope));
+                        }
+                    });
                 });
         });
     }
@@ -1778,6 +1826,16 @@ impl HutacaApp {
                         if ui.add(b).clicked() {
                             a.push(Action::Debug(self.selected_config));
                         }
+                        ui.add_space(6.0);
+                    }
+                    let attach = egui::Button::new("Attach to Process…").min_size(vec2(ui.available_width(), 28.0));
+                    if ui
+                        .add(attach)
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text("Debug a .NET or Node program that is already running")
+                        .clicked()
+                    {
+                        a.push(Action::PickProcess);
                     }
                     ui.add_space(8.0);
                 });
@@ -2386,6 +2444,9 @@ impl HutacaApp {
                     if let Some(line) = out.run_test {
                         a.push(Action::RunTestAt(path.clone(), line));
                     }
+                    if let Some(line) = out.debug_test {
+                        a.push(Action::DebugTestAt(path.clone(), line));
+                    }
                     if let Some(old) = out.previous_text {
                         a.push(Action::Edited(path.clone(), old));
                     }
@@ -2688,6 +2749,7 @@ impl HutacaApp {
         self.list_popup(ctx);
         self.quick_open_popup(ctx);
         self.palette_popup(ctx);
+        self.attach_popup(ctx);
         self.confirm_popup(ctx);
         self.port_conflict_popup(ctx);
         self.quit_popup(ctx);
@@ -3031,6 +3093,102 @@ impl HutacaApp {
         }
         if close {
             self.palette = None;
+        }
+    }
+
+    /// "Attach to Process…": the .NET and Node processes running; type to filter by name, id or command.
+    fn attach_popup(&mut self, ctx: &egui::Context) {
+        let Some(p) = &mut self.attach else { return };
+        let query = p.query.to_lowercase();
+        let matches: Vec<hutaca_core::processes::Process> = p
+            .processes
+            .iter()
+            .flatten()
+            .filter(|proc| {
+                query.is_empty()
+                    || proc.pid.to_string().contains(&query)
+                    || proc.name.to_lowercase().contains(&query)
+                    || proc.command.to_lowercase().contains(&query)
+            })
+            .cloned()
+            .collect();
+        let (mut pick, mut moved) = (None, false);
+        ctx.input_mut(|i| {
+            if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                p.selected = (p.selected + 1).min(matches.len().saturating_sub(1));
+                moved = true;
+            }
+            if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                p.selected = p.selected.saturating_sub(1);
+                moved = true;
+            }
+            if i.consume_key(Modifiers::NONE, Key::Enter) {
+                pick = Some(p.selected);
+            }
+        });
+        let loading = p.processes.is_none();
+        let modal = egui::Modal::new(Id::unique("attach-to-process")).show(ctx, |ui| {
+            ui.set_width(680.0);
+            let r = ui.add(
+                TextEdit::singleline(&mut p.query)
+                    .hint_text("Attach to a .NET or Node process: type a name or process id…")
+                    .desired_width(f32::INFINITY)
+                    .margin(Margin::symmetric(10, 7))
+                    .font(egui::FontId::proportional(14.0)),
+            );
+            r.request_focus();
+            if r.changed() {
+                p.selected = 0;
+            }
+            ui.add_space(4.0);
+            if loading {
+                ui.label(RichText::new("Looking for processes…").color(theme::TEXT_FAINT));
+            } else if matches.is_empty() {
+                ui.label(RichText::new("No .NET or Node process found").color(theme::TEXT_FAINT));
+            }
+            ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for (k, proc) in matches.iter().enumerate() {
+                    let selected = k == p.selected;
+                    let color = match proc.runtime {
+                        hutaca_core::processes::Runtime::DotNet => theme::LANG_CSHARP,
+                        hutaca_core::processes::Runtime::Node => theme::SUCCESS,
+                    };
+                    let resp = row(ui, ("attach", proc.pid), selected, |ui| {
+                        ui.add_sized(
+                            vec2(38.0, 18.0),
+                            Label::new(
+                                RichText::new(proc.runtime.label()).family(theme::bold()).size(10.5).color(color),
+                            )
+                            .selectable(false),
+                        );
+                        ui.add_sized(
+                            vec2(56.0, 18.0),
+                            Label::new(mono(proc.pid.to_string(), theme::TEXT_WEAK).size(theme::FS_SMALL))
+                                .selectable(false),
+                        );
+                        ui.add(Label::new(RichText::new(&proc.name).color(theme::TEXT)).selectable(false));
+                        ui.add(
+                            Label::new(RichText::new(&proc.command).color(theme::TEXT_FAINT).size(theme::FS_SMALL))
+                                .truncate()
+                                .selectable(false),
+                        );
+                    });
+                    let resp = resp.on_hover_text(&proc.command);
+                    if selected && moved {
+                        resp.scroll_to_me(None);
+                    }
+                    if resp.clicked() {
+                        pick = Some(k);
+                    }
+                }
+            });
+        });
+        let close = modal.should_close();
+        if let Some(proc) = pick.and_then(|k| matches.into_iter().nth(k)) {
+            self.actions.push(Action::AttachTo(proc));
+        } else if close {
+            self.attach = None;
         }
     }
 

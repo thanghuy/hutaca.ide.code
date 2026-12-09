@@ -11,3 +11,7 @@ hutaca-rpc.workspace = true
 hutaca-core.workspace = true
 serde_json.workspace = true
 crossbeam-channel.workspace = true
+
+[dev-dependencies]
+hutaca-runner.workspace = true
+tempfile = "3"

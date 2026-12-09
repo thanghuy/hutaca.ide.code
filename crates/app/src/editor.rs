@@ -635,6 +635,8 @@ pub struct EditorOutput {
     pub toggled_breakpoint: Option<usize>,
     /// The test mark at this line was clicked.
     pub run_test: Option<usize>,
+    /// The test at this line, under the debugger (the gutter mark's menu).
+    pub debug_test: Option<usize>,
     pub changed: bool,
     /// The text before this frame's edit.
     pub previous_text: Option<String>,
@@ -1078,8 +1080,25 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
             out.toggled_breakpoint = Some(line);
         }
     }
+    // Right-click on a test's mark: run or debug it.
+    let menu_line = ui.scope_id().with("test-mark-menu");
+    if gutter_resp.secondary_clicked() {
+        let line = hover_line.filter(|l| on_marks && state.tests.is_some_and(|t| t.contains_key(l)));
+        ui.data_mut(|d| d.insert_temp(menu_line, line));
+    }
+    if let Some(line) = ui.data(|d| d.get_temp::<Option<usize>>(menu_line)).flatten() {
+        gutter_resp.context_menu(|ui| {
+            crate::widgets::menu_items(ui);
+            if ui.button("Run Test").clicked() {
+                out.run_test = Some(line);
+            }
+            if ui.button("Debug Test").clicked() {
+                out.debug_test = Some(line);
+            }
+        });
+    }
     if on_marks {
-        gutter_resp.clone().on_hover_text("Run test");
+        gutter_resp.clone().on_hover_text("Run test (right-click to debug)");
     }
     if gutter_resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
