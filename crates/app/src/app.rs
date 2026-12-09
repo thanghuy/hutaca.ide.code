@@ -526,6 +526,8 @@ pub struct HutacaApp {
     /// The run panel on the right: which view, and whether it is shown.
     pub run_view: RunView,
     pub run_open: bool,
+    /// The side panels were fitted to the first frame's window width.
+    pub layout_fitted: bool,
     /// Addresses the running apps listen on, in the order they said so.
     pub ports: Vec<OpenPort>,
     pub tests: TestExplorer,
@@ -644,6 +646,7 @@ impl HutacaApp {
             sidebar_open: true,
             run_view: RunView::Run,
             run_open: true,
+            layout_fitted: false,
             ports: Vec::new(),
             tests: TestExplorer::default(),
             port_conflict: None,

@@ -10,7 +10,8 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Build release nhỏ: LTO thin, strip, panic=abort; dependency build tối ưu ngay cả bản dev
 - [x] Giao diện egui/eframe (vẽ bằng GPU, một luồng UI, công việc nặng chạy ở luồng nền rồi đánh thức UI)
 - [x] Font kèm theo: Inter + JetBrains Mono (đủ dấu tiếng Việt, ligature `=>`), giấy phép OFL
-- [x] Icon vẽ bằng code (không cần ảnh, không lỗi font)
+- [x] Design system ([DESIGN_SYSTEM.md](DESIGN_SYSTEM.md)): token màu/khoảng cách/bo góc/cỡ chữ/đổ bóng trong `theme.rs`, component dùng chung trong `widgets.rs`, catalogue sống `hutaca --design-system`; chữ đạt WCAG AA (có test)
+- [x] Bộ icon chuẩn: Codicons (font icon của VS Code, CC BY 4.0), 79 icon theo ý nghĩa, test kiểm tra mọi glyph có trong font
 - [x] Nhớ trạng thái: workspace, tab đang mở, breakpoint, cấu hình đang chọn
 - [x] Dòng lệnh: `hutaca [THƯ MỤC] [FILE[:DÒNG]]…`, `--version`, `--help`
 - [x] CI: fmt, clippy, test, build release trên Ubuntu, macOS, Windows — xanh cả ba
@@ -26,13 +27,14 @@ Mục tiêu: IDE Rust nhẹ, mượt, chỉ để **chạy và debug** web (Angu
 - [x] Thanh tiêu đề: logo, tên, menu workspace (đổi thư mục)
 - [x] Viên "▸ OneApi · .NET ⌄" chọn cấu hình + ▶ Run, ▷ Debug, ■ Stop
 - [x] Thanh debug khi đang dừng: Continue, Step over/into/out, Stop
-- [x] Thanh hoạt động: Explorer, Search, Run (thanh cam bên trái), Git
+- [x] Thanh hoạt động: trái Explorer, Search, Git (thanh cam mép trái); phải Run & Debug (thanh cam mép phải)
+- [x] Bố cục mặc định: mã nguồn bên trái, Run & Debug bên phải; cửa sổ < 1000px thì khung phải thu gọn
 - [x] Khung RUN & DEBUG: thẻ cấu hình (viền cam khi chọn, ▶/▷ trên từng thẻ), BREAKPOINTS ("Click lề trái editor để đặt"), DEBUGGER (.NET → netcoredbg, Angular/React → js-debug, có/không có)
 - [x] Tab editor có nhãn ngôn ngữ (C#, TS…), dấu ● khi chưa lưu, breadcrumb `backend › OneApi › Controllers › OrdersController.cs`
 - [x] Khung dưới: Output / Terminal / Problems (đếm lỗi), dòng gợi ý "Bấm ▶ Run hoặc Debug (F5)…"
 - [x] Màn hình chào khi chưa mở file / chưa mở thư mục
 - [x] So sánh với ảnh thiết kế bằng ảnh chụp tự động (Xvfb + xdotool)
-- [x] Cửa sổ nhỏ (760×480): khung bên ẩn được, khung bên và khung dưới co theo cửa sổ
+- [x] Cửa sổ nhỏ (760×480): hai khung bên ẩn được, khung bên và khung dưới co theo cửa sổ
 - [ ] Thanh tab cuộn ngang khi quá nhiều tab
 - [~] Hiện ⌘ thay cho Ctrl trong chú thích phím trên macOS: bảng lệnh đã ghi kiểu Mac (⇧⌘P); vài chú thích khác vẫn ghi Ctrl
 

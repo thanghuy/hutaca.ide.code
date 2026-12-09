@@ -1,390 +1,576 @@
-//! Icons drawn with shapes, so the app needs no icon font and stays sharp
-//! at any scale.
+//! The icon set: [Codicons], the icon font of VS Code, embedded in the binary
+//! (CC BY 4.0, see `assets/icons/LICENSE.md`).
+//!
+//! Why a font: one 150 KB file covers every icon an IDE needs, the glyphs
+//! are drawn by the same designers on one 16-pixel grid with one stroke
+//! width, and people already know them from VS Code. The glyphs are tinted
+//! like text, so each icon takes any token color.
+//!
+//! Rules (see `docs/DESIGN_SYSTEM.md`):
+//! - Use [`Icon`] by meaning, never a raw codepoint; add a variant to get a
+//!   new glyph, with its codicon name, so the catalogue stays complete.
+//! - Sizes come from [`theme::icon_size`]: 16 is the native grid and the
+//!   default; 14 inside rows, 24 in the activity bar.
+//! - Colors come from semantic tokens: `TEXT_WEAK` idle, `TEXT` hovered or
+//!   selected, `TEXT_DISABLED` disabled; actions and statuses keep their own
+//!   color (`ACTION_RUN`, `DANGER`, …).
+//!
+//! [Codicons]: https://github.com/microsoft/vscode-codicons
 
-use egui::{Color32, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2, vec2};
+use egui::emath::GuiRounding;
+use egui::{Color32, FontId, Rect, Response, Sense, Ui, Vec2};
 
-use crate::theme;
+use crate::theme::{self, icon_size, radius};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// codicon.ttf, @vscode/codicons 0.0.46-24.
+pub const FONT: &[u8] = include_bytes!("../assets/icons/codicon.ttf");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
-    Run,
-    Debug,
-    Stop,
+    // Workbench
+    /// Explorer view. Codicon `files`.
     Files,
+    /// Search view, search fields. Codicon `search`.
     Search,
-    RunPanel,
-    /// A bug: the debug view.
-    Bug,
-    /// A globe: the ports view.
-    Globe,
-    /// A flask: the Test Explorer.
-    Flask,
-    Copy,
-    /// A box with an arrow out: open in the browser.
-    External,
-    Git,
-    Continue,
-    StepOver,
-    StepInto,
-    StepOut,
-    Close,
-    Gear,
-    Clear,
-    Refresh,
-    Chevron,
-    ChevronUp,
-    ChevronRight,
-    Caret,
-    Dot,
-    Plus,
+    /// Run and Debug view. Codicon `debug-alt`.
+    RunDebug,
+    /// Git view. Codicon `source-control`.
+    SourceControl,
+    /// Settings, edit configuration. Codicon `settings-gear`.
+    Settings,
+    /// Terminal. Codicon `terminal`.
     Terminal,
+    /// Output tab. Codicon `output`.
+    Output,
+    /// Problems tab (same glyph as Warning). Codicon `warning`.
+    Problems,
+    /// Toggle the side bar. Codicon `layout-sidebar-left`.
+    LayoutSidebar,
+    /// Toggle the bottom panel. Codicon `layout-panel`.
+    LayoutPanel,
+    // Run & debug
+    /// Run a configuration (green). Codicon `run`.
+    Run,
+    /// Several configurations at once (compound). Codicon `run-all`.
+    RunAll,
+    /// Start debugging (accent). Codicon `debug-alt-small`.
+    Debug,
+    /// Stop (red). Codicon `debug-stop`.
+    Stop,
+    /// Pause the debuggee. Codicon `debug-pause`.
+    Pause,
+    /// Continue (F5). Codicon `debug-continue`.
+    Continue,
+    /// Step over (F10). Codicon `debug-step-over`.
+    StepOver,
+    /// Step into (F11). Codicon `debug-step-into`.
+    StepInto,
+    /// Step out (Shift+F11). Codicon `debug-step-out`.
+    StepOut,
+    /// Restart. Codicon `debug-restart`.
+    Restart,
+    /// Breakpoint (red). Codicon `debug-breakpoint`.
+    Breakpoint,
+    /// Breakpoint the debugger has not bound. Codicon `debug-breakpoint-unverified`.
+    BreakpointUnverified,
+    /// Paused line, call stack frame. Codicon `debug-stackframe`.
+    StackFrame,
+    /// Selected call stack frame. Codicon `debug-stackframe-active`.
+    StackFrameActive,
+    /// Debug console. Codicon `debug-console`.
+    DebugConsole,
+    /// The Debug view of the run panel. Codicon `bug`.
+    Bug,
+    /// Test Explorer. Codicon `beaker`.
+    Beaker,
+    // Actions
+    /// New terminal, add. Codicon `add`.
+    Add,
+    /// Close a tab, dismiss. Codicon `close`.
+    Close,
+    /// Kill, delete. Codicon `trash`.
     Trash,
+    /// Clear output. Codicon `clear-all`.
+    ClearAll,
+    /// Reload. Codicon `refresh`.
+    Refresh,
+    /// Edit. Codicon `edit`.
+    Edit,
+    /// Save. Codicon `save`.
+    Save,
+    /// Copy. Codicon `copy`.
+    Copy,
+    /// New file. Codicon `new-file`.
     NewFile,
+    /// New folder. Codicon `new-folder`.
     NewFolder,
+    /// Collapse all. Codicon `collapse-all`.
+    CollapseAll,
+    /// Open in browser. Codicon `link-external`.
+    LinkExternal,
+    /// More actions. Codicon `ellipsis`.
+    More,
+    /// Match case. Codicon `case-sensitive`.
+    CaseSensitive,
+    /// Match whole word. Codicon `whole-word`.
+    WholeWord,
+    /// Regular expression. Codicon `regex`.
+    Regex,
+    /// Filter. Codicon `filter`.
+    Filter,
+    // Navigation
+    /// Open folder, menu, next. Codicon `chevron-down`.
+    ChevronDown,
+    /// Previous. Codicon `chevron-up`.
+    ChevronUp,
+    /// Closed folder, breadcrumb. Codicon `chevron-right`.
+    ChevronRight,
+    /// Back. Codicon `chevron-left`.
+    ChevronLeft,
+    /// Commits ahead. Codicon `arrow-up`.
+    ArrowUp,
+    /// Commits behind. Codicon `arrow-down`.
+    ArrowDown,
+    /// Quick open. Codicon `go-to-file`.
+    GoToFile,
+    /// Show callers (Ctrl+F12). Codicon `call-incoming`.
+    CallIncoming,
+    /// Go to definition / references. Codicon `references`.
+    References,
+    // Status
+    /// Errors (red). Codicon `error`.
+    Error,
+    /// Warnings (yellow). Codicon `warning`.
+    Warning,
+    /// Information (blue). Codicon `info`.
+    Info,
+    /// Passed, installed (green). Codicon `pass`.
+    Pass,
+    /// Done, selected. Codicon `check`.
+    Check,
+    /// Running, unsaved (dot). Codicon `circle-filled`.
+    CircleFilled,
+    /// Not available. Codicon `circle-outline`.
+    CircleOutline,
+    /// Working (spin it). Codicon `loading`.
+    Loading,
+    /// Syncing. Codicon `sync`.
+    Sync,
+    /// Current branch. Codicon `git-branch`.
+    GitBranch,
+    /// Hint. Codicon `lightbulb`.
+    Lightbulb,
+    // Files & symbols
+    /// Closed folder. Codicon `folder`.
+    Folder,
+    /// Open folder. Codicon `folder-opened`.
+    FolderOpened,
+    /// Any file. Codicon `file`.
+    File,
+    /// Source file. Codicon `file-code`.
+    FileCode,
+    /// JSON, config. Codicon `json`.
+    Json,
+    /// YAML, TOML: lines of settings. Codicon `list-flat`.
+    ListFlat,
+    /// Markdown. Codicon `markdown`.
+    Markdown,
+    /// Image. Codicon `file-media`.
+    FileMedia,
+    /// SQL. Codicon `database`.
+    Database,
+    /// Web project, URL. Codicon `globe`.
+    Globe,
+    /// Backend project. Codicon `server-process`.
+    Server,
+    /// Method, function. Codicon `symbol-method`.
+    SymbolMethod,
+    /// Class. Codicon `symbol-class`.
+    SymbolClass,
+    /// Variable. Codicon `symbol-variable`.
+    SymbolVariable,
+    /// Namespace, object. Codicon `symbol-namespace`.
+    SymbolNamespace,
 }
 
-pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
-    let c = rect.center();
-    let s = rect.width().min(rect.height());
-    // Thin, even line icons; on a 24-unit grid this is a ~1.5 stroke.
-    let stroke = Stroke::new((s / 16.0).max(1.0), color);
-    // An open arrowhead (two strokes) whose point is `tip`, facing `dir`.
-    let head = |tip: Pos2, dir: Vec2| {
-        let d = dir.normalized() * s * 0.13;
-        let back = |a: f32| tip - egui::emath::Rot2::from_angle(a) * d;
-        painter.add(Shape::line(vec![back(0.75), tip, back(-0.75)], stroke));
-    };
-    let tri = |w: f32, h: f32, cx: f32| {
-        vec![pos2(cx - w / 2.0, c.y - h / 2.0), pos2(cx + w / 2.0, c.y), pos2(cx - w / 2.0, c.y + h / 2.0)]
-    };
-    match icon {
-        Icon::Run => {
-            painter.add(Shape::convex_polygon(tri(s * 0.55, s * 0.62, c.x + s * 0.04), color, Stroke::NONE));
+impl Icon {
+    /// Every icon, grouped as in the design system's catalogue.
+    pub const GROUPS: &[(&str, &[Icon])] = &[
+        (
+            "Workbench",
+            &[
+                Icon::Files,
+                Icon::Search,
+                Icon::RunDebug,
+                Icon::SourceControl,
+                Icon::Settings,
+                Icon::Terminal,
+                Icon::Output,
+                Icon::Problems,
+                Icon::LayoutSidebar,
+                Icon::LayoutPanel,
+            ],
+        ),
+        (
+            "Run & debug",
+            &[
+                Icon::Run,
+                Icon::RunAll,
+                Icon::Debug,
+                Icon::Stop,
+                Icon::Pause,
+                Icon::Continue,
+                Icon::StepOver,
+                Icon::StepInto,
+                Icon::StepOut,
+                Icon::Restart,
+                Icon::Breakpoint,
+                Icon::BreakpointUnverified,
+                Icon::StackFrame,
+                Icon::StackFrameActive,
+                Icon::DebugConsole,
+                Icon::Bug,
+                Icon::Beaker,
+            ],
+        ),
+        (
+            "Actions",
+            &[
+                Icon::Add,
+                Icon::Close,
+                Icon::Trash,
+                Icon::ClearAll,
+                Icon::Refresh,
+                Icon::Edit,
+                Icon::Save,
+                Icon::Copy,
+                Icon::NewFile,
+                Icon::NewFolder,
+                Icon::CollapseAll,
+                Icon::LinkExternal,
+                Icon::More,
+                Icon::CaseSensitive,
+                Icon::WholeWord,
+                Icon::Regex,
+                Icon::Filter,
+            ],
+        ),
+        (
+            "Navigation",
+            &[
+                Icon::ChevronDown,
+                Icon::ChevronUp,
+                Icon::ChevronRight,
+                Icon::ChevronLeft,
+                Icon::ArrowUp,
+                Icon::ArrowDown,
+                Icon::GoToFile,
+                Icon::CallIncoming,
+                Icon::References,
+            ],
+        ),
+        (
+            "Status",
+            &[
+                Icon::Error,
+                Icon::Warning,
+                Icon::Info,
+                Icon::Pass,
+                Icon::Check,
+                Icon::CircleFilled,
+                Icon::CircleOutline,
+                Icon::Loading,
+                Icon::Sync,
+                Icon::GitBranch,
+                Icon::Lightbulb,
+            ],
+        ),
+        (
+            "Files & symbols",
+            &[
+                Icon::Folder,
+                Icon::FolderOpened,
+                Icon::File,
+                Icon::FileCode,
+                Icon::Json,
+                Icon::ListFlat,
+                Icon::Markdown,
+                Icon::FileMedia,
+                Icon::Database,
+                Icon::Globe,
+                Icon::Server,
+                Icon::SymbolMethod,
+                Icon::SymbolClass,
+                Icon::SymbolVariable,
+                Icon::SymbolNamespace,
+            ],
+        ),
+    ];
+
+    /// The glyph in codicon.ttf.
+    pub const fn codepoint(self) -> char {
+        match self {
+            Icon::Files => '\u{EAF0}',
+            Icon::Search => '\u{EA6D}',
+            Icon::RunDebug => '\u{EB91}',
+            Icon::SourceControl => '\u{EA68}',
+            Icon::Settings => '\u{EB51}',
+            Icon::Terminal => '\u{EA85}',
+            Icon::Output => '\u{EB9D}',
+            Icon::Problems => '\u{EA6C}',
+            Icon::LayoutSidebar => '\u{EBF3}',
+            Icon::LayoutPanel => '\u{EBF2}',
+            Icon::Run => '\u{EB2C}',
+            Icon::RunAll => '\u{EB9E}',
+            Icon::Debug => '\u{EBA8}',
+            Icon::Stop => '\u{EAD7}',
+            Icon::Pause => '\u{EAD1}',
+            Icon::Continue => '\u{EACF}',
+            Icon::StepOver => '\u{EAD6}',
+            Icon::StepInto => '\u{EAD4}',
+            Icon::StepOut => '\u{EAD5}',
+            Icon::Restart => '\u{EAD2}',
+            Icon::Breakpoint => '\u{EA71}',
+            Icon::BreakpointUnverified => '\u{EABC}',
+            Icon::StackFrame => '\u{EB8B}',
+            Icon::StackFrameActive => '\u{EB89}',
+            Icon::DebugConsole => '\u{EB9B}',
+            Icon::Bug => '\u{EAAF}',
+            Icon::Beaker => '\u{EA79}',
+            Icon::Add => '\u{EA60}',
+            Icon::Close => '\u{EA76}',
+            Icon::Trash => '\u{EA81}',
+            Icon::ClearAll => '\u{EABF}',
+            Icon::Refresh => '\u{EB37}',
+            Icon::Edit => '\u{EA73}',
+            Icon::Save => '\u{EB4B}',
+            Icon::Copy => '\u{EBCC}',
+            Icon::NewFile => '\u{EA7F}',
+            Icon::NewFolder => '\u{EA80}',
+            Icon::CollapseAll => '\u{EAC5}',
+            Icon::LinkExternal => '\u{EB14}',
+            Icon::More => '\u{EA7C}',
+            Icon::CaseSensitive => '\u{EAB1}',
+            Icon::WholeWord => '\u{EB7E}',
+            Icon::Regex => '\u{EB38}',
+            Icon::Filter => '\u{EAF1}',
+            Icon::ChevronDown => '\u{EAB4}',
+            Icon::ChevronUp => '\u{EAB7}',
+            Icon::ChevronRight => '\u{EAB6}',
+            Icon::ChevronLeft => '\u{EAB5}',
+            Icon::ArrowUp => '\u{EAA1}',
+            Icon::ArrowDown => '\u{EA9A}',
+            Icon::GoToFile => '\u{EA94}',
+            Icon::CallIncoming => '\u{EB92}',
+            Icon::References => '\u{EB36}',
+            Icon::Error => '\u{EA87}',
+            Icon::Warning => '\u{EA6C}',
+            Icon::Info => '\u{EA74}',
+            Icon::Pass => '\u{EBA4}',
+            Icon::Check => '\u{EAB2}',
+            Icon::CircleFilled => '\u{EA71}',
+            Icon::CircleOutline => '\u{EABC}',
+            Icon::Loading => '\u{EB19}',
+            Icon::Sync => '\u{EA77}',
+            Icon::GitBranch => '\u{EC6F}',
+            Icon::Lightbulb => '\u{EA61}',
+            Icon::Folder => '\u{EA83}',
+            Icon::FolderOpened => '\u{EAF7}',
+            Icon::File => '\u{EA7B}',
+            Icon::FileCode => '\u{EAE9}',
+            Icon::Json => '\u{EB0F}',
+            Icon::ListFlat => '\u{EB84}',
+            Icon::Markdown => '\u{EB1D}',
+            Icon::FileMedia => '\u{EAEA}',
+            Icon::Database => '\u{EACE}',
+            Icon::Globe => '\u{EB01}',
+            Icon::Server => '\u{EBA2}',
+            Icon::SymbolMethod => '\u{EA8C}',
+            Icon::SymbolClass => '\u{EB5B}',
+            Icon::SymbolVariable => '\u{EA88}',
+            Icon::SymbolNamespace => '\u{EA8B}',
         }
-        Icon::Debug => {
-            painter.add(Shape::closed_line(tri(s * 0.5, s * 0.58, c.x + s * 0.04), stroke));
-        }
-        Icon::Stop => {
-            painter.rect_filled(Rect::from_center_size(c, Vec2::splat(s * 0.46)), 2.0, color);
-        }
-        Icon::Bug => {
-            // On a 24-unit grid, as the mock-up's icon.
-            let p = |x: f32, y: f32| pos2(c.x + (x - 12.0) / 24.0 * s, c.y + (y - 12.0) / 24.0 * s);
-            let body = Rect::from_min_max(p(7.5, 7.5), p(16.5, 20.0));
-            painter.rect_stroke(body, s * 0.2, stroke, egui::StrokeKind::Middle);
-            for (a, b) in [
-                ((12.0, 7.5), (12.0, 4.5)),
-                ((7.5, 12.5), (3.5, 12.5)),
-                ((16.5, 12.5), (20.5, 12.5)),
-                ((7.8, 17.0), (4.5, 19.0)),
-                ((16.2, 17.0), (19.5, 19.0)),
-                ((8.5, 8.5), (5.5, 5.5)),
-                ((15.5, 8.5), (18.5, 5.5)),
-            ] {
-                painter.line_segment([p(a.0, a.1), p(b.0, b.1)], stroke);
-            }
-        }
-        Icon::Globe => {
-            let r = s * 0.36;
-            painter.circle_stroke(c, r, stroke);
-            painter.line_segment([pos2(c.x - r, c.y), pos2(c.x + r, c.y)], stroke);
-            // The meridian, as an ellipse of two arcs.
-            let n = 16;
-            let arc = |side: f32| -> Vec<Pos2> {
-                (0..=n)
-                    .map(|k| {
-                        let t = std::f32::consts::PI * (k as f32 / n as f32 - 0.5);
-                        pos2(c.x + side * r * 0.45 * t.cos(), c.y + r * t.sin())
-                    })
-                    .collect()
-            };
-            painter.add(Shape::line(arc(1.0), stroke));
-            painter.add(Shape::line(arc(-1.0), stroke));
-        }
-        Icon::Flask => {
-            let p = |x: f32, y: f32| pos2(c.x + (x - 12.0) / 24.0 * s, c.y + (y - 12.0) / 24.0 * s);
-            painter.line_segment([p(9.0, 3.0), p(15.0, 3.0)], stroke);
-            painter.add(Shape::line(
-                vec![
-                    p(10.0, 3.0),
-                    p(10.0, 9.0),
-                    p(5.0, 18.0),
-                    p(5.3, 20.2),
-                    p(7.0, 21.0),
-                    p(17.0, 21.0),
-                    p(18.7, 20.2),
-                    p(19.0, 18.0),
-                    p(14.0, 9.0),
-                    p(14.0, 3.0),
-                ],
-                stroke,
-            ));
-            painter.line_segment([p(7.5, 15.0), p(16.5, 15.0)], stroke);
-        }
-        Icon::Copy => {
-            let back = Rect::from_min_size(pos2(c.x - s * 0.3, c.y - s * 0.3), Vec2::splat(s * 0.42));
-            let front = back.translate(Vec2::splat(s * 0.18));
-            painter.rect_stroke(back, 2.0, stroke, egui::StrokeKind::Middle);
-            painter.rect_filled(front, 2.0, theme::BG_PANEL);
-            painter.rect_stroke(front, 2.0, stroke, egui::StrokeKind::Middle);
-        }
-        Icon::External => {
-            let h = s * 0.3;
-            painter.add(Shape::line(
-                vec![
-                    pos2(c.x - s * 0.02, c.y - h),
-                    pos2(c.x - h, c.y - h),
-                    pos2(c.x - h, c.y + h),
-                    pos2(c.x + h, c.y + h),
-                    pos2(c.x + h, c.y + s * 0.02),
-                ],
-                stroke,
-            ));
-            let tip = pos2(c.x + h + s * 0.04, c.y - h - s * 0.04);
-            painter.line_segment([pos2(c.x - s * 0.02, c.y + s * 0.02), tip], stroke);
-            painter.line_segment([tip, pos2(tip.x - s * 0.2, tip.y)], stroke);
-            painter.line_segment([tip, pos2(tip.x, tip.y + s * 0.2)], stroke);
-        }
-        Icon::Continue => {
-            painter.rect_filled(Rect::from_center_size(pos2(c.x - s * 0.26, c.y), vec2(s * 0.1, s * 0.5)), 0.0, color);
-            painter.add(Shape::convex_polygon(tri(s * 0.42, s * 0.5, c.x + s * 0.08), color, Stroke::NONE));
-        }
-        Icon::Files => {
-            let r = Rect::from_center_size(pos2(c.x, c.y + s * 0.04), vec2(s * 0.62, s * 0.48));
-            painter.add(Shape::closed_line(
-                vec![
-                    r.left_bottom(),
-                    pos2(r.left(), r.top() - s * 0.08),
-                    pos2(r.left() + s * 0.22, r.top() - s * 0.08),
-                    pos2(r.left() + s * 0.28, r.top()),
-                    r.right_top(),
-                    r.right_bottom(),
-                ],
-                stroke,
-            ));
-        }
-        Icon::Search => {
-            let r = s * 0.2;
-            let cc = pos2(c.x - s * 0.06, c.y - s * 0.06);
-            painter.circle_stroke(cc, r, stroke);
-            painter.line_segment([cc + Vec2::splat(r * 0.75), cc + Vec2::splat(r * 1.9)], stroke);
-        }
-        Icon::RunPanel => {
-            painter.add(Shape::closed_line(tri(s * 0.46, s * 0.54, c.x + s * 0.03), stroke));
-        }
-        Icon::Git => {
-            let a = pos2(c.x - s * 0.14, c.y - s * 0.24);
-            let b = pos2(c.x - s * 0.14, c.y + s * 0.24);
-            let d = pos2(c.x + s * 0.16, c.y - s * 0.1);
-            painter.circle_stroke(a, s * 0.07, stroke);
-            painter.circle_stroke(b, s * 0.07, stroke);
-            painter.circle_stroke(d, s * 0.07, stroke);
-            painter.line_segment([a + vec2(0.0, s * 0.07), b - vec2(0.0, s * 0.07)], stroke);
-            painter.add(Shape::line(
-                vec![d + vec2(0.0, s * 0.07), pos2(d.x, c.y + s * 0.04), pos2(b.x + s * 0.06, b.y - s * 0.1)],
-                stroke,
-            ));
-        }
-        Icon::StepOver => {
-            let pts: Vec<Pos2> = (0..=12)
-                .map(|i| {
-                    let t = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
-                    pos2(c.x + t.cos() * s * 0.26, c.y + s * 0.02 + t.sin() * s * 0.22)
-                })
-                .collect();
-            let end = *pts.last().unwrap();
-            painter.add(Shape::line(pts, stroke));
-            head(end, vec2(0.0, 1.0));
-            painter.circle_stroke(pos2(c.x, c.y + s * 0.28), s * 0.05, stroke);
-        }
-        Icon::StepInto | Icon::StepOut => {
-            let down = icon == Icon::StepInto;
-            let (top, bottom) = (c.y - s * 0.3, c.y + s * 0.08);
-            painter.line_segment([pos2(c.x, top), pos2(c.x, bottom)], stroke);
-            if down {
-                head(pos2(c.x, bottom), vec2(0.0, 1.0))
-            } else {
-                head(pos2(c.x, top), vec2(0.0, -1.0))
-            }
-            painter.circle_stroke(pos2(c.x, c.y + s * 0.3), s * 0.05, stroke);
-        }
-        Icon::Clear => {
-            // A circle with a slash: "clear".
-            let r = s * 0.25;
-            painter.circle_stroke(c, r, stroke);
-            let d = r * std::f32::consts::FRAC_1_SQRT_2;
-            painter.line_segment([pos2(c.x - d, c.y + d), pos2(c.x + d, c.y - d)], stroke);
-        }
-        Icon::Close => {
-            let d = s * 0.18;
-            painter.line_segment([c - Vec2::splat(d), c + Vec2::splat(d)], stroke);
-            painter.line_segment([pos2(c.x - d, c.y + d), pos2(c.x + d, c.y - d)], stroke);
-        }
-        Icon::Gear => {
-            painter.circle_stroke(c, s * 0.16, stroke);
-            for i in 0..8 {
-                let t = i as f32 * std::f32::consts::FRAC_PI_4;
-                let dir = vec2(t.cos(), t.sin());
-                painter.line_segment([c + dir * s * 0.22, c + dir * s * 0.32], stroke);
-            }
-        }
-        Icon::Refresh => {
-            let pts: Vec<Pos2> = (0..=16)
-                .map(|i| {
-                    let t = 0.3 + 4.6 * i as f32 / 16.0;
-                    pos2(c.x + t.cos() * s * 0.24, c.y + t.sin() * s * 0.24)
-                })
-                .collect();
-            let end = *pts.last().unwrap();
-            painter.add(Shape::line(pts, stroke));
-            let t = 4.9_f32;
-            head(end, vec2(-t.sin(), t.cos()));
-        }
-        Icon::Chevron => {
-            painter.add(Shape::line(
-                vec![
-                    pos2(c.x - s * 0.18, c.y - s * 0.08),
-                    pos2(c.x, c.y + s * 0.1),
-                    pos2(c.x + s * 0.18, c.y - s * 0.08),
-                ],
-                stroke,
-            ));
-        }
-        Icon::ChevronUp => {
-            painter.add(Shape::line(
-                vec![
-                    pos2(c.x - s * 0.18, c.y + s * 0.08),
-                    pos2(c.x, c.y - s * 0.1),
-                    pos2(c.x + s * 0.18, c.y + s * 0.08),
-                ],
-                stroke,
-            ));
-        }
-        Icon::ChevronRight => {
-            painter.add(Shape::line(
-                vec![
-                    pos2(c.x - s * 0.08, c.y - s * 0.18),
-                    pos2(c.x + s * 0.1, c.y),
-                    pos2(c.x - s * 0.08, c.y + s * 0.18),
-                ],
-                stroke,
-            ));
-        }
-        Icon::Caret => {
-            painter.add(Shape::convex_polygon(
-                vec![
-                    pos2(c.x - s * 0.14, c.y - s * 0.2),
-                    pos2(c.x + s * 0.16, c.y),
-                    pos2(c.x - s * 0.14, c.y + s * 0.2),
-                ],
-                color,
-                Stroke::NONE,
-            ));
-        }
-        Icon::Dot => {
-            painter.circle_filled(c, s * 0.2, color);
-        }
-        Icon::Plus => {
-            let d = s * 0.24;
-            painter.line_segment([pos2(c.x - d, c.y), pos2(c.x + d, c.y)], stroke);
-            painter.line_segment([pos2(c.x, c.y - d), pos2(c.x, c.y + d)], stroke);
-        }
-        Icon::Terminal => {
-            let r = Rect::from_center_size(c, vec2(s * 0.72, s * 0.58));
-            painter.rect_stroke(r, s * 0.08, stroke, egui::StrokeKind::Middle);
-            painter.add(Shape::line(
-                vec![
-                    pos2(r.left() + s * 0.12, r.top() + s * 0.14),
-                    pos2(r.left() + s * 0.24, r.center().y),
-                    pos2(r.left() + s * 0.12, r.bottom() - s * 0.14),
-                ],
-                stroke,
-            ));
-            painter.line_segment(
-                [pos2(r.left() + s * 0.32, r.bottom() - s * 0.14), pos2(r.left() + s * 0.5, r.bottom() - s * 0.14)],
-                stroke,
-            );
-        }
-        Icon::NewFile | Icon::NewFolder => {
-            // A page (or a folder) with a small plus at its bottom right.
-            let r = Rect::from_center_size(pos2(c.x - s * 0.06, c.y), vec2(s * 0.5, s * 0.62));
-            if icon == Icon::NewFile {
-                let fold = s * 0.16;
-                painter.add(Shape::line(
-                    vec![
-                        pos2(r.center().x + s * 0.02, r.bottom()),
-                        r.left_bottom(),
-                        r.left_top(),
-                        pos2(r.right() - fold, r.top()),
-                        pos2(r.right(), r.top() + fold),
-                        pos2(r.right(), r.center().y - s * 0.02),
-                    ],
-                    stroke,
-                ));
-            } else {
-                let r = Rect::from_center_size(pos2(c.x - s * 0.05, c.y + s * 0.02), vec2(s * 0.62, s * 0.46));
-                painter.add(Shape::line(
-                    vec![
-                        pos2(r.center().x + s * 0.02, r.bottom()),
-                        r.left_bottom(),
-                        pos2(r.left(), r.top() - s * 0.08),
-                        pos2(r.left() + s * 0.2, r.top() - s * 0.08),
-                        pos2(r.left() + s * 0.26, r.top()),
-                        r.right_top(),
-                        pos2(r.right(), r.center().y - s * 0.02),
-                    ],
-                    stroke,
-                ));
-            }
-            let p = pos2(c.x + s * 0.22, c.y + s * 0.22);
-            let d = s * 0.14;
-            painter.line_segment([pos2(p.x - d, p.y), pos2(p.x + d, p.y)], stroke);
-            painter.line_segment([pos2(p.x, p.y - d), pos2(p.x, p.y + d)], stroke);
-        }
-        Icon::Trash => {
-            let top = c.y - s * 0.2;
-            painter.line_segment([pos2(c.x - s * 0.26, top), pos2(c.x + s * 0.26, top)], stroke);
-            painter.line_segment([pos2(c.x - s * 0.08, top - s * 0.08), pos2(c.x + s * 0.08, top - s * 0.08)], stroke);
-            painter.add(Shape::closed_line(
-                vec![
-                    pos2(c.x - s * 0.19, top),
-                    pos2(c.x - s * 0.15, c.y + s * 0.28),
-                    pos2(c.x + s * 0.15, c.y + s * 0.28),
-                    pos2(c.x + s * 0.19, top),
-                ],
-                stroke,
-            ));
+    }
+
+    /// The Codicons name, as in VS Code (`$(name)`) and the codicon cheat sheet.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Icon::Files => "files",
+            Icon::Search => "search",
+            Icon::RunDebug => "debug-alt",
+            Icon::SourceControl => "source-control",
+            Icon::Settings => "settings-gear",
+            Icon::Terminal => "terminal",
+            Icon::Output => "output",
+            Icon::Problems => "warning",
+            Icon::LayoutSidebar => "layout-sidebar-left",
+            Icon::LayoutPanel => "layout-panel",
+            Icon::Run => "run",
+            Icon::RunAll => "run-all",
+            Icon::Debug => "debug-alt-small",
+            Icon::Stop => "debug-stop",
+            Icon::Pause => "debug-pause",
+            Icon::Continue => "debug-continue",
+            Icon::StepOver => "debug-step-over",
+            Icon::StepInto => "debug-step-into",
+            Icon::StepOut => "debug-step-out",
+            Icon::Restart => "debug-restart",
+            Icon::Breakpoint => "debug-breakpoint",
+            Icon::BreakpointUnverified => "debug-breakpoint-unverified",
+            Icon::StackFrame => "debug-stackframe",
+            Icon::StackFrameActive => "debug-stackframe-active",
+            Icon::DebugConsole => "debug-console",
+            Icon::Bug => "bug",
+            Icon::Beaker => "beaker",
+            Icon::Add => "add",
+            Icon::Close => "close",
+            Icon::Trash => "trash",
+            Icon::ClearAll => "clear-all",
+            Icon::Refresh => "refresh",
+            Icon::Edit => "edit",
+            Icon::Save => "save",
+            Icon::Copy => "copy",
+            Icon::NewFile => "new-file",
+            Icon::NewFolder => "new-folder",
+            Icon::CollapseAll => "collapse-all",
+            Icon::LinkExternal => "link-external",
+            Icon::More => "ellipsis",
+            Icon::CaseSensitive => "case-sensitive",
+            Icon::WholeWord => "whole-word",
+            Icon::Regex => "regex",
+            Icon::Filter => "filter",
+            Icon::ChevronDown => "chevron-down",
+            Icon::ChevronUp => "chevron-up",
+            Icon::ChevronRight => "chevron-right",
+            Icon::ChevronLeft => "chevron-left",
+            Icon::ArrowUp => "arrow-up",
+            Icon::ArrowDown => "arrow-down",
+            Icon::GoToFile => "go-to-file",
+            Icon::CallIncoming => "call-incoming",
+            Icon::References => "references",
+            Icon::Error => "error",
+            Icon::Warning => "warning",
+            Icon::Info => "info",
+            Icon::Pass => "pass",
+            Icon::Check => "check",
+            Icon::CircleFilled => "circle-filled",
+            Icon::CircleOutline => "circle-outline",
+            Icon::Loading => "loading",
+            Icon::Sync => "sync",
+            Icon::GitBranch => "git-branch",
+            Icon::Lightbulb => "lightbulb",
+            Icon::Folder => "folder",
+            Icon::FolderOpened => "folder-opened",
+            Icon::File => "file",
+            Icon::FileCode => "file-code",
+            Icon::Json => "json",
+            Icon::ListFlat => "list-flat",
+            Icon::Markdown => "markdown",
+            Icon::FileMedia => "file-media",
+            Icon::Database => "database",
+            Icon::Globe => "globe",
+            Icon::Server => "server-process",
+            Icon::SymbolMethod => "symbol-method",
+            Icon::SymbolClass => "symbol-class",
+            Icon::SymbolVariable => "symbol-variable",
+            Icon::SymbolNamespace => "symbol-namespace",
         }
     }
 }
 
-/// A square, borderless icon button with a hover background.
+/// Draws `icon` centred in `rect`, as large as the smaller side (rounded to
+/// whole points), on whole physical pixels so it stays sharp.
+pub fn paint(painter: &egui::Painter, icon: Icon, rect: Rect, color: Color32) {
+    let px = rect.width().min(rect.height()).round().max(8.0);
+    paint_sized(painter, icon, rect.center(), px, color);
+}
+
+/// Draws `icon` at `px` points, centred on `center`.
+pub fn paint_sized(painter: &egui::Painter, icon: Icon, center: egui::Pos2, px: f32, color: Color32) {
+    let font = FontId::new(px, theme::icon_family());
+    let galley = painter.layout_no_wrap(icon.codepoint().to_string(), font, color);
+    let pos = (center - galley.size() / 2.0).round_to_pixels(painter.pixels_per_point());
+    painter.galley(pos, galley, color);
+}
+
+/// A square, borderless icon button: transparent until hovered, then
+/// `BG_HOVER`, `BG_ACTIVE` while pressed; `TEXT_DISABLED` when disabled.
+/// The glyph size follows the button size ([`icon_size::for_button`]).
 pub fn button(ui: &mut Ui, icon: Icon, color: Color32, size: f32, tooltip: &str) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     if ui.is_rect_visible(rect) {
-        if response.hovered() {
-            ui.painter().rect_filled(
+        let enabled = ui.is_enabled();
+        if enabled && response.hovered() {
+            let fill = if response.is_pointer_button_down_on() { theme::BG_ACTIVE } else { theme::BG_HOVER };
+            ui.painter().rect_filled(rect, radius::fit(size), fill);
+        }
+        if response.has_focus() {
+            ui.painter().rect_stroke(
                 rect,
-                5.0,
-                if response.is_pointer_button_down_on() { theme::BG_ACTIVE } else { theme::BG_HOVER },
+                radius::fit(size),
+                egui::Stroke::new(1.0, theme::ACCENT),
+                egui::StrokeKind::Inside,
             );
         }
-        let color = if ui.is_enabled() { color } else { theme::TEXT_FAINT };
-        paint(ui.painter(), icon, rect.shrink(size * 0.12), color);
+        let color = if enabled { color } else { theme::TEXT_DISABLED };
+        paint_sized(ui.painter(), icon, rect.center(), icon_size::for_button(size), color);
     }
-    // A hand over a button that does something, as on the web.
     let response = if ui.is_enabled() { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
     if tooltip.is_empty() { response } else { response.on_hover_text(tooltip) }
 }
 
-/// A small icon drawn inline, not clickable.
+/// An icon in a row of widgets, not clickable: a `size` square.
 pub fn inline(ui: &mut Ui, icon: Icon, color: Color32, size: f32) -> Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     paint(ui.painter(), icon, rect, color);
     response
 }
 
-/// Same, but greyed out and inert when `enabled` is false.
+/// [`button`], greyed out and inert when `enabled` is false.
 pub fn button_enabled(ui: &mut Ui, enabled: bool, icon: Icon, color: Color32, size: f32, tooltip: &str) -> Response {
     ui.add_enabled_ui(enabled, |ui| button(ui, icon, color, size, tooltip)).inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skrifa::MetadataProvider;
+
+    fn all() -> impl Iterator<Item = Icon> {
+        Icon::GROUPS.iter().flat_map(|(_, icons)| icons.iter().copied())
+    }
+
+    /// Every icon has a glyph in the embedded font: a wrong codepoint would
+    /// draw nothing (or a box) and nobody would notice until it shipped.
+    #[test]
+    fn every_icon_is_in_the_font() {
+        let font = skrifa::FontRef::new(FONT).expect("codicon.ttf parses");
+        let charmap = font.charmap();
+        for icon in all() {
+            assert!(charmap.map(icon.codepoint()).is_some(), "{icon:?} ({}) is not in codicon.ttf", icon.name());
+        }
+    }
+
+    /// The catalogue lists each icon once, and the font is the one the
+    /// licence file names.
+    #[test]
+    fn catalogue_is_complete_and_unique() {
+        let mut seen = std::collections::HashSet::new();
+        for icon in all() {
+            assert!(seen.insert(icon), "{icon:?} listed twice");
+        }
+        assert_eq!(seen.len(), 79);
+        let license = include_str!("../assets/icons/LICENSE.md");
+        assert!(license.contains("0.0.46-24"));
+    }
+
+    /// The glyphs fill a square em with the baseline at the bottom, which is
+    /// what centring a one-glyph galley in `paint` relies on.
+    #[test]
+    fn glyphs_sit_in_a_square_em() {
+        let font = skrifa::FontRef::new(FONT).unwrap();
+        let metrics = font.metrics(skrifa::instance::Size::unscaled(), skrifa::instance::LocationRef::default());
+        assert_eq!(metrics.ascent, metrics.units_per_em as f32);
+        assert_eq!(metrics.descent, 0.0);
+    }
 }

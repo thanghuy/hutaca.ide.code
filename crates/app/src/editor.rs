@@ -27,7 +27,8 @@ use hutaca_core::{Language, Problem, Severity, TokenKind};
 use hutaca_text::cursor::{CharClass, CursorConfig, Selection, WordClassifier, WordNavigation};
 use hutaca_text::{Edit, Editor, Eol, Position, TextBufferBuilder, TextModel};
 
-use crate::theme;
+use crate::icons::{self, Icon};
+use crate::theme::{self, icon_size};
 
 /// Files larger than this open read-only as plain text, to stay smooth.
 pub const HIGHLIGHT_LIMIT: usize = 2 * 1024 * 1024;
@@ -914,7 +915,7 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
                             StrokeKind::Outside,
                         );
                     } else {
-                        painter.rect_filled(rect, 2.0, theme::YELLOW.gamma_multiply(0.22));
+                        painter.rect_filled(rect, 2.0, theme::WARNING.gamma_multiply(0.22));
                     }
                 }
             }
@@ -991,9 +992,9 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
                 let y = row_y(p.line) + row_h - 1.0;
                 let (x0, x1) = (text_x + a, (text_x + b).max(text_x + a + char_w));
                 let color = match p.severity {
-                    Severity::Error => theme::RED,
-                    Severity::Warning => theme::YELLOW,
-                    Severity::Info => theme::BLUE,
+                    Severity::Error => theme::DANGER,
+                    Severity::Warning => theme::WARNING,
+                    Severity::Info => theme::INFO,
                 };
                 let mut pts = Vec::new();
                 let mut x = x0;
@@ -1048,34 +1049,24 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
             font.clone(),
             number_color,
         );
-        let dot = pos2(gutter.left() + marks_w + 11.0, mid);
+        // The breakpoint and the paused-line arrow: the debugger's codicons,
+        // in the slot left of the numbers.
+        let slot = pos2(gutter.left() + marks_w + 11.0, mid);
         if let Some(status) = state.tests.and_then(|t| t.get(&line)) {
             let at = pos2(gutter.left() + 10.0, mid);
             if hover_line == Some(line) && on_marks {
-                let r = Rect::from_center_size(at, vec2(14.0, 14.0));
-                crate::icons::paint(&painter, crate::icons::Icon::Run, r, theme::GREEN);
+                icons::paint_sized(&painter, Icon::Run, at, icon_size::SM, theme::ACTION_RUN);
             } else {
                 crate::ui::paint_status(&painter, at, *status, ui.input(|i| i.time));
             }
         }
         if state.breakpoints.is_some_and(|b| b.contains(&line)) {
-            painter.circle_filled(dot, 5.0, theme::RED);
+            icons::paint_sized(&painter, Icon::Breakpoint, slot, icon_size::MD, theme::DANGER);
         } else if hover_line == Some(line) && !on_marks {
-            painter.circle_filled(dot, 5.0, theme::RED.gamma_multiply(0.35));
+            icons::paint_sized(&painter, Icon::Breakpoint, slot, icon_size::MD, theme::DANGER.gamma_multiply(0.4));
         }
         if state.debug_line == Some(line) {
-            let x = gutter.left() + 4.0;
-            painter.add(Shape::convex_polygon(
-                vec![
-                    pos2(x, mid - 5.0),
-                    pos2(x + 9.0, mid - 5.0),
-                    pos2(x + 14.0, mid),
-                    pos2(x + 9.0, mid + 5.0),
-                    pos2(x, mid + 5.0),
-                ],
-                theme::YELLOW,
-                Stroke::new(1.0, theme::BG_EDITOR),
-            ));
+            icons::paint_sized(&painter, Icon::StackFrame, slot, icon_size::MD, theme::WARNING);
         }
     }
     if gutter_resp.clicked()
@@ -1104,6 +1095,7 @@ pub fn show(ui: &mut Ui, doc: &mut Document, state: &EditorState<'_>, labels: (&
     doc.cursor = doc.char_position(doc.editor.primary().active);
 
     response.context_menu(|ui| {
+        crate::widgets::menu_items(ui);
         if ui.button(labels.0).clicked() {
             out.action = Some(EditorAction::ShowCallers);
             ui.close();

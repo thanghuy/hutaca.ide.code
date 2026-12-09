@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use egui::{
-    Align, Align2, Color32, CornerRadius, Frame, Id, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, Panel,
-    Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, UiBuilder, vec2,
+    Align, Align2, Color32, Frame, Id, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, Panel, Rect, RichText,
+    ScrollArea, Sense, Stroke, TextEdit, Ui, UiBuilder, vec2,
 };
 use hutaca_core::config::ConfigSource;
 use hutaca_core::lang::Family;
@@ -17,19 +17,8 @@ use crate::app::{Action, Activity, BottomTab, HutacaApp, ListKind, PromptKind, R
 use crate::editor::{self, Conflict, EditorAction, EditorState};
 use crate::icons::{self, Icon};
 use crate::termview;
-use crate::theme;
-
-/// A section caption inside a side panel.
-fn section(ui: &mut Ui, text: &str) {
-    ui.add_space(12.0);
-    ui.label(theme::caps(text));
-    ui.add_space(3.0);
-}
-
-/// A faint line of help text.
-fn hint(ui: &mut Ui, text: &str) {
-    ui.add(Label::new(RichText::new(text).color(theme::TEXT_FAINT).size(theme::FS_SMALL)).wrap());
-}
+use crate::theme::{self, icon_size, radius, size, space};
+use crate::widgets::{self, count_badge as badge, dropdown, hint, kbd, list_row, mono, section, status_dot as dot};
 
 /// The pointing hand over something that does a thing when clicked.
 fn hand(r: &egui::Response) {
@@ -38,115 +27,23 @@ fn hand(r: &egui::Response) {
     }
 }
 
-/// A full-width list row with hover and selected backgrounds.
+/// The main action of a dialog, in the accent.
+fn primary_button(text: &str) -> egui::Button<'_> {
+    egui::Button::new(RichText::new(text).color(theme::ON_ACCENT))
+        .fill(theme::ACCENT)
+        .stroke(Stroke::NONE)
+        .corner_radius(radius::BASE)
+        .min_size(vec2(80.0, size::CONTROL_LG))
+}
+
+/// A full-width list row (see [`widgets::list_row`]) with the pointing hand.
 fn row(
     ui: &mut Ui,
     id: impl std::hash::Hash + std::fmt::Debug,
     selected: bool,
     add: impl FnOnce(&mut Ui),
 ) -> egui::Response {
-    ui.scope_builder(UiBuilder::new().id_salt(id).sense(Sense::click()), |ui| {
-        let hovered = ui.response().hovered();
-        let fill = if selected {
-            theme::BG_ACTIVE
-        } else if hovered {
-            theme::BG_HOVER
-        } else {
-            Color32::TRANSPARENT
-        };
-        Frame::new().fill(fill).corner_radius(5).inner_margin(Margin::symmetric(6, 3)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                add(ui)
-            });
-        });
-    })
-    .response
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// A status dot.
-fn dot(ui: &mut Ui, color: Color32) {
-    let (r, _) = ui.allocate_exact_size(vec2(8.0, 16.0), Sense::hover());
-    ui.painter().circle_filled(r.center(), 3.5, color);
-}
-
-/// A borderless button that opens a menu: an optional icon, a label, a faint
-/// detail and a chevron. Pair it with `egui::Popup::menu`.
-fn dropdown(
-    ui: &mut Ui,
-    icon: Option<Icon>,
-    label: &str,
-    detail: Option<&str>,
-    icon_color: Color32,
-    min_w: f32,
-) -> egui::Response {
-    let painter = ui.painter().clone();
-    let main = painter.layout_no_wrap(label.to_string(), egui::FontId::proportional(theme::FS_UI), theme::TEXT);
-    let detail = detail
-        .map(|d| painter.layout_no_wrap(d.to_string(), egui::FontId::proportional(theme::FS_SMALL), theme::TEXT_FAINT));
-    let icon_w = if icon.is_some() { 20.0 } else { 0.0 };
-    let detail_w = detail.as_ref().map_or(0.0, |g| g.size().x + 6.0);
-    let w = (10.0 + icon_w + main.size().x + detail_w + 26.0).max(min_w);
-    let (rect, r) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
-    let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&r));
-    if r.hovered() || open {
-        painter.rect_filled(rect, 6.0, if open { theme::BG_ACTIVE } else { theme::BG_HOVER });
-    }
-    let mut x = rect.left() + 10.0;
-    if let Some(icon) = icon {
-        let size = if icon == Icon::Dot { 12.0 } else { 15.0 };
-        icons::paint(
-            &painter,
-            icon,
-            Rect::from_center_size(egui::pos2(x + 7.0, rect.center().y), vec2(size, size)),
-            icon_color,
-        );
-        x += icon_w;
-    }
-    let main_w = main.size().x;
-    painter.galley(egui::pos2(x, rect.center().y - main.size().y / 2.0), main, theme::TEXT);
-    x += main_w + 6.0;
-    if let Some(d) = detail {
-        painter.galley(egui::pos2(x, rect.center().y - d.size().y / 2.0 + 0.5), d, theme::TEXT_FAINT);
-    }
-    icons::paint(
-        &painter,
-        Icon::Chevron,
-        Rect::from_center_size(egui::pos2(rect.right() - 13.0, rect.center().y), vec2(13.0, 13.0)),
-        theme::TEXT_WEAK,
-    );
-    r.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
-/// The main action of a dialog, in the accent.
-fn primary_button(text: &str) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(text).color(Color32::WHITE))
-        .fill(theme::ACCENT)
-        .stroke(Stroke::NONE)
-        .min_size(vec2(80.0, 28.0))
-}
-
-/// A key cap, for shortcuts.
-fn kbd(ui: &mut Ui, key: &str) {
-    let galley =
-        ui.painter().layout_no_wrap(key.to_string(), egui::FontId::new(11.5, egui::FontFamily::Monospace), theme::TEXT);
-    let size = vec2(galley.size().x + 12.0, 20.0);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect(rect, 4.0, theme::BG_CARD, Stroke::new(1.0, theme::BORDER_STRONG), egui::StrokeKind::Inside);
-    ui.painter().hline(rect.x_range().shrink(2.0), rect.bottom() - 1.0, Stroke::new(1.0, theme::BORDER_STRONG));
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, theme::TEXT);
-}
-
-/// A small rounded count: the problems badge.
-fn badge(ui: &mut Ui, text: &str, color: Color32) {
-    let font = egui::FontId::proportional(10.5);
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font, theme::BG_TITLE);
-    let size = vec2((galley.size().x + 10.0).max(17.0), 16.0);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect_filled(rect, 8.0, color);
-    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, theme::BG_TITLE);
+    list_row(ui, id, selected, add).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
 /// The short colored tag of a configuration's kind, as in the run panel.
@@ -388,15 +285,15 @@ pub(crate) fn paint_status(painter: &egui::Painter, center: egui::Pos2, status: 
                     center + vec2(a.cos(), a.sin()) * (r - 1.0)
                 })
                 .collect();
-            painter.add(egui::Shape::line(points, Stroke::new(1.5, theme::YELLOW)));
+            painter.add(egui::Shape::line(points, Stroke::new(1.5, theme::WARNING)));
         }
         RowStatus::Passed => {
-            let s = Stroke::new(1.8, theme::GREEN);
+            let s = Stroke::new(1.8, theme::SUCCESS);
             painter.line_segment([center + vec2(-4.0, 0.0), center + vec2(-1.2, 3.0)], s);
             painter.line_segment([center + vec2(-1.2, 3.0), center + vec2(4.2, -3.5)], s);
         }
         RowStatus::Failed => {
-            let s = Stroke::new(1.8, theme::RED);
+            let s = Stroke::new(1.8, theme::DANGER);
             painter.line_segment([center + vec2(-3.5, -3.5), center + vec2(3.5, 3.5)], s);
             painter.line_segment([center + vec2(-3.5, 3.5), center + vec2(3.5, -3.5)], s);
         }
@@ -448,9 +345,8 @@ fn config_sub(c: &hutaca_core::RunConfig) -> String {
     }
 }
 
-fn mono(text: impl Into<String>, color: Color32) -> RichText {
-    RichText::new(text).monospace().color(color)
-}
+/// Below this window width the run panel starts folded.
+const NARROW_WINDOW: f32 = 1000.0;
 
 fn rel(app: &HutacaApp, path: &Path) -> String {
     app.root
@@ -478,6 +374,14 @@ impl HutacaApp {
         }
         self.poll();
         self.shortcuts(&ctx);
+        if !self.layout_fitted {
+            // Both side panels leave a narrow window too little editor: start
+            // with the run panel folded (its icons on the right open it).
+            self.layout_fitted = true;
+            if ui.available_width() < NARROW_WINDOW {
+                self.run_open = false;
+            }
+        }
         // The background, seen in the gaps between the panels.
         ui.painter().rect_filled(ui.max_rect(), 0.0, theme::BG_APP);
         self.titlebar(ui);
@@ -675,15 +579,15 @@ impl HutacaApp {
     fn titlebar(&mut self, ui: &mut Ui) {
         let mut a = Vec::new();
         Panel::top("titlebar")
-            .exact_size(46.0)
+            .exact_size(size::TITLEBAR)
             .show_separator_line(false)
-            .frame(Frame::new().fill(theme::BG_TITLE).inner_margin(Margin::symmetric(12, 0)))
+            .frame(Frame::new().fill(theme::BG_TITLE).inner_margin(theme::margin(space::LG, 0.0)))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     // Logo
                     let (rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
-                    ui.painter().rect_filled(rect, 6.0, theme::ACCENT);
+                    ui.painter().rect_filled(rect, radius::SMALL, theme::ACCENT);
                     ui.painter().text(
                         rect.center(),
                         Align2::CENTER_CENTER,
@@ -695,9 +599,10 @@ impl HutacaApp {
                     ui.add_space(10.0);
 
                     // Workspace menu
-                    let ws = dropdown(ui, Some(Icon::Files), &self.workspace_name(), None, theme::TEXT_WEAK, 0.0);
+                    let ws = dropdown(ui, Some(Icon::Folder), &self.workspace_name(), None, theme::TEXT_WEAK, 0.0);
                     let ws = ws.on_hover_text("Folder, language, settings");
                     egui::Popup::menu(&ws).width(300.0).show(|ui| {
+                        widgets::menu_items(ui);
                         if ui.button("Open folder…  (Ctrl+O)").clicked() {
                             a.push(Action::OpenFolderDialog);
                             ui.close();
@@ -715,6 +620,7 @@ impl HutacaApp {
                             ui.close();
                         }
                         ui.separator();
+                        widgets::menu_caption(ui, "Workspace");
                         if ui.button("Reload files and tools").clicked() {
                             a.push(Action::Reload);
                             ui.close();
@@ -752,135 +658,123 @@ impl HutacaApp {
     }
 
     fn run_pill(&self, ui: &mut Ui, a: &mut Vec<Action>) {
-        Frame::new()
-            .fill(theme::BG_PANEL)
-            .corner_radius(8)
-            .stroke(Stroke::new(1.0, theme::BORDER))
-            .inner_margin(Margin::symmetric(3, 3))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    let (name, kind) = match self.configs.get(self.selected_config) {
-                        Some(c) => (c.name.clone(), Some(c.kind.label().to_string())),
-                        None => ("No configuration".to_string(), None),
-                    };
-                    let running =
-                        self.configs.get(self.selected_config).is_some_and(|c| self.is_config_running(&c.name));
-                    let dot = if running { Some(Icon::Dot) } else { None };
-                    let menu = dropdown(ui, dot, &name, kind.as_deref(), theme::GREEN, 170.0)
-                        .on_hover_text("Choose what Run and Debug start");
-                    egui::Popup::menu(&menu).width(menu.rect.width().max(220.0)).show(|ui| {
-                        for (i, c) in self.configs.iter().enumerate() {
-                            let mut job = egui::text::LayoutJob::default();
-                            job.append(
-                                &c.name,
-                                0.0,
-                                egui::TextFormat::simple(egui::FontId::proportional(theme::FS_UI), theme::TEXT),
-                            );
-                            job.append(
-                                c.kind.label(),
-                                8.0,
-                                egui::TextFormat::simple(
-                                    egui::FontId::proportional(theme::FS_SMALL),
-                                    theme::TEXT_FAINT,
-                                ),
-                            );
-                            if ui.selectable_label(i == self.selected_config, job).clicked() {
-                                a.push(Action::SelectConfig(i));
-                                ui.close();
-                            }
-                        }
-                        if self.configs.is_empty() {
-                            ui.label(RichText::new("No projects found").color(theme::TEXT_WEAK));
-                        }
-                    });
-                    // A thin divider between the choice and the buttons.
-                    let (sep, _) = ui.allocate_exact_size(vec2(9.0, 20.0), Sense::hover());
-                    ui.painter().vline(sep.center().x, sep.y_range(), Stroke::new(1.0, theme::BORDER));
-                    let has = !self.configs.is_empty();
-                    if icons::button_enabled(ui, has, Icon::Run, theme::GREEN, 26.0, "Run (Ctrl+F5)").clicked() {
-                        a.push(Action::Run(self.selected_config));
+        widgets::toolbar(ui, |ui| {
+            let selected = self.configs.get(self.selected_config);
+            let (name, kind) = match selected {
+                Some(c) => (c.name.clone(), Some(c.kind.label().to_string())),
+                None => ("No configuration".to_string(), None),
+            };
+            let running = selected.is_some_and(|c| self.is_config_running(&c.name));
+            // A green dot while it runs, else what it starts.
+            let (icon, icon_color) = match selected {
+                Some(_) if running => (Some(Icon::CircleFilled), theme::ACTION_RUN),
+                Some(c) => (Some(widgets::config_icon(c.kind)), theme::TEXT_WEAK),
+                None => (None, theme::TEXT_WEAK),
+            };
+            let menu = dropdown(ui, icon, &name, kind.as_deref(), icon_color, 170.0)
+                .on_hover_text("Choose what Run and Debug start");
+            egui::Popup::menu(&menu).width(menu.rect.width().max(220.0)).show(|ui| {
+                widgets::menu_items(ui);
+                for (i, c) in self.configs.iter().enumerate() {
+                    let mut job = egui::text::LayoutJob::default();
+                    job.append(
+                        &c.name,
+                        0.0,
+                        egui::TextFormat::simple(egui::FontId::proportional(theme::FS_UI), theme::TEXT),
+                    );
+                    job.append(
+                        c.kind.label(),
+                        space::MD,
+                        egui::TextFormat::simple(egui::FontId::proportional(theme::FS_SMALL), theme::TEXT_FAINT),
+                    );
+                    if ui.selectable_label(i == self.selected_config, job).clicked() {
+                        a.push(Action::SelectConfig(i));
+                        ui.close();
                     }
-                    if icons::button_enabled(ui, has, Icon::Debug, theme::ACCENT, 26.0, "Debug (F5)").clicked() {
-                        a.push(Action::Debug(self.selected_config));
-                    }
-                    let any = running || !self.procs.is_empty() || self.debug.is_some();
-                    if icons::button_enabled(ui, any, Icon::Stop, theme::RED, 26.0, "Stop all (Shift+F5)").clicked() {
-                        a.push(Action::StopAll);
-                    }
-                });
+                }
+                if self.configs.is_empty() {
+                    ui.label(RichText::new("No projects found").color(theme::TEXT_WEAK));
+                }
             });
+            widgets::toolbar_divider(ui);
+            let has = !self.configs.is_empty();
+            let b = size::CONTROL_MD;
+            if icons::button_enabled(ui, has, Icon::Run, theme::ACTION_RUN, b, "Run (Ctrl+F5)").clicked() {
+                a.push(Action::Run(self.selected_config));
+            }
+            if icons::button_enabled(ui, has, Icon::Debug, theme::ACTION_DEBUG, b, "Debug (F5)").clicked() {
+                a.push(Action::Debug(self.selected_config));
+            }
+            let any = running || !self.procs.is_empty() || self.debug.is_some();
+            if icons::button_enabled(ui, any, Icon::Stop, theme::ACTION_STOP, b, "Stop all (Shift+F5)").clicked() {
+                a.push(Action::StopAll);
+            }
+        });
     }
 
     fn debug_toolbar(&self, ui: &mut Ui, a: &mut Vec<Action>) {
         let Some(d) = &self.debug else { return };
         let paused = d.stopped.is_some();
-        Frame::new()
-            .fill(theme::BG_PANEL)
-            .corner_radius(8)
-            .stroke(Stroke::new(1.0, theme::BORDER))
-            .inner_margin(Margin::symmetric(3, 3))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    if d.starting {
-                        ui.add(egui::Spinner::new().size(16.0));
-                        ui.label(RichText::new("starting…").color(theme::TEXT_WEAK));
-                        return;
-                    }
-                    if paused {
-                        if icons::button(ui, Icon::Continue, theme::BLUE, 26.0, "Continue (F5)").clicked() {
-                            a.push(Action::Continue);
-                        }
-                    } else if icons::button(ui, Icon::Stop, theme::BLUE, 26.0, "Pause").clicked() {
-                        a.push(Action::Pause);
-                    }
-                    if icons::button_enabled(ui, paused, Icon::StepOver, theme::BLUE, 26.0, "Step over (F10)").clicked()
-                    {
-                        a.push(Action::StepOver);
-                    }
-                    if icons::button_enabled(ui, paused, Icon::StepInto, theme::BLUE, 26.0, "Step into (F11)").clicked()
-                    {
-                        a.push(Action::StepInto);
-                    }
-                    if icons::button_enabled(ui, paused, Icon::StepOut, theme::BLUE, 26.0, "Step out (Shift+F11)")
-                        .clicked()
-                    {
-                        a.push(Action::StepOut);
-                    }
-                    if let Some(s) = &d.stopped {
-                        ui.label(RichText::new(&s.reason).color(theme::YELLOW).size(theme::FS_SMALL));
-                    }
-                });
-            });
+        let b = size::CONTROL_MD;
+        widgets::toolbar(ui, |ui| {
+            if d.starting {
+                ui.add_space(space::XS);
+                ui.add(egui::Spinner::new().size(icon_size::MD));
+                ui.label(RichText::new("starting…").color(theme::TEXT_WEAK));
+                ui.add_space(space::XS);
+                return;
+            }
+            if paused {
+                if icons::button(ui, Icon::Continue, theme::ACTION_STEP, b, "Continue (F5)").clicked() {
+                    a.push(Action::Continue);
+                }
+            } else if icons::button(ui, Icon::Pause, theme::ACTION_STEP, b, "Pause").clicked() {
+                a.push(Action::Pause);
+            }
+            let steps = [
+                (Icon::StepOver, "Step over (F10)", Action::StepOver),
+                (Icon::StepInto, "Step into (F11)", Action::StepInto),
+                (Icon::StepOut, "Step out (Shift+F11)", Action::StepOut),
+            ];
+            for (icon, tip, action) in steps {
+                if icons::button_enabled(ui, paused, icon, theme::ACTION_STEP, b, tip).clicked() {
+                    a.push(action);
+                }
+            }
+            if let Some(s) = &d.stopped {
+                ui.add_space(space::XS);
+                ui.label(RichText::new(&s.reason).color(theme::WARNING).size(theme::FS_SMALL));
+                ui.add_space(space::XS);
+            }
+        });
     }
 
     // ----- Activity bar and side bar -------------------------------------------
 
     fn activity_bar(&mut self, ui: &mut Ui) {
         Panel::left("activity")
-            .exact_size(48.0)
+            .exact_size(size::ACTIVITY_BAR)
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().fill(theme::BG_ACTIVITY).inner_margin(Margin::symmetric(7, 8)))
+            .frame(Frame::new().fill(theme::BG_ACTIVITY).inner_margin(theme::margin(space::SM, space::MD)))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.spacing_mut().item_spacing.y = space::XS;
                 let items = [
                     (Activity::Explorer, Icon::Files, "Explorer"),
                     (Activity::Search, Icon::Search, "Search (Ctrl+Shift+F)"),
-                    (Activity::Git, Icon::Git, "Git"),
+                    (Activity::Git, Icon::SourceControl, "Git"),
                 ];
                 let mut chosen = None;
                 for (act, icon, tip) in items {
                     let selected = self.activity == act && self.sidebar_open;
                     let color = if selected { theme::TEXT } else { theme::TEXT_WEAK };
-                    let r = icons::button(ui, icon, color, 34.0, tip);
+                    let r = icons::button(ui, icon, color, size::CONTROL_XL, tip);
                     if selected {
-                        let bar = egui::Rect::from_min_size(
-                            egui::pos2(r.rect.left() - 7.0, r.rect.top() + 4.0),
-                            vec2(3.0, r.rect.height() - 8.0),
+                        let bar = Rect::from_min_size(
+                            egui::pos2(r.rect.left() - space::SM, r.rect.top() + space::XS),
+                            vec2(2.0, r.rect.height() - space::MD),
                         );
-                        ui.painter().rect_filled(bar, 1.5, theme::ACCENT);
+                        widgets::selection_bar(ui, bar);
                     }
                     if r.clicked() {
                         chosen = Some(act);
@@ -918,21 +812,16 @@ impl HutacaApp {
                     Activity::Git => "Git",
                 };
                 ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), 38.0),
+                    vec2(ui.available_width(), size::HEADER),
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(title.to_uppercase())
-                                .size(theme::FS_CAPS)
-                                .color(theme::TEXT_WEAK)
-                                .family(theme::bold())
-                                .extra_letter_spacing(0.8),
-                        );
+                        ui.label(widgets::panel_title(title));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
                             if matches!(self.activity, Activity::Explorer | Activity::Git)
-                                && icons::button(ui, Icon::Refresh, theme::TEXT_WEAK, 24.0, "Reload").clicked()
+                                && icons::button(ui, Icon::Refresh, theme::TEXT_WEAK, size::CONTROL_SM, "Reload")
+                                    .clicked()
                             {
                                 a.push(Action::Reload);
                             }
@@ -940,10 +829,14 @@ impl HutacaApp {
                                 && let Some(dir) = self.new_item_folder()
                             {
                                 let tips = ("New folder…", "New file…");
-                                if icons::button(ui, Icon::NewFolder, theme::TEXT_WEAK, 24.0, tips.0).clicked() {
+                                if icons::button(ui, Icon::NewFolder, theme::TEXT_WEAK, size::CONTROL_SM, tips.0)
+                                    .clicked()
+                                {
                                     a.push(Action::NewFolder(dir.clone()));
                                 }
-                                if icons::button(ui, Icon::NewFile, theme::TEXT_WEAK, 24.0, tips.1).clicked() {
+                                if icons::button(ui, Icon::NewFile, theme::TEXT_WEAK, size::CONTROL_SM, tips.1)
+                                    .clicked()
+                                {
                                     a.push(Action::NewFile(dir));
                                 }
                             }
@@ -964,29 +857,29 @@ impl HutacaApp {
     /// The icon bar on the right edge: the run panel's views.
     fn run_bar(&mut self, ui: &mut Ui) {
         Panel::right("run-bar")
-            .exact_size(48.0)
+            .exact_size(size::ACTIVITY_BAR)
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().fill(theme::BG_ACTIVITY).inner_margin(Margin::symmetric(7, 8)))
+            .frame(Frame::new().fill(theme::BG_ACTIVITY).inner_margin(theme::margin(space::SM, space::MD)))
             .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 6.0;
+                ui.spacing_mut().item_spacing.y = space::XS;
                 let items = [
-                    (RunView::Run, Icon::RunPanel, "Run (Ctrl+Shift+D)"),
+                    (RunView::Run, Icon::RunDebug, "Run (Ctrl+Shift+D)"),
                     (RunView::Debug, Icon::Bug, "Debug"),
                     (RunView::Ports, Icon::Globe, "Ports"),
-                    (RunView::Tests, Icon::Flask, "Test Explorer"),
+                    (RunView::Tests, Icon::Beaker, "Test Explorer"),
                 ];
                 let mut chosen = None;
                 for (view, icon, tip) in items {
                     let selected = self.run_view == view && self.run_open;
                     let color = if selected { theme::TEXT } else { theme::TEXT_WEAK };
-                    let r = icons::button(ui, icon, color, 34.0, tip);
+                    let r = icons::button(ui, icon, color, size::CONTROL_XL, tip);
                     if selected {
-                        let bar = egui::Rect::from_min_size(
-                            egui::pos2(r.rect.right() + 4.0, r.rect.top() + 4.0),
-                            vec2(3.0, r.rect.height() - 8.0),
+                        let bar = Rect::from_min_size(
+                            egui::pos2(r.rect.right() + space::SM - 2.0, r.rect.top() + space::XS),
+                            vec2(2.0, r.rect.height() - space::MD),
                         );
-                        ui.painter().rect_filled(bar, 1.5, theme::ACCENT);
+                        widgets::selection_bar(ui, bar);
                     }
                     if view == RunView::Debug && self.debug.is_some() {
                         ui.painter().circle_filled(r.rect.right_bottom() - vec2(7.0, 7.0), 3.5, theme::ACCENT);
@@ -996,7 +889,7 @@ impl HutacaApp {
                     }
                     let failed = self.tests.counts().1;
                     if view == RunView::Tests && failed > 0 {
-                        count_badge(ui, r.rect.right_bottom() - vec2(8.0, 8.0), failed, theme::RED);
+                        count_badge(ui, r.rect.right_bottom() - vec2(8.0, 8.0), failed, theme::DANGER);
                     }
                     if r.clicked() {
                         chosen = Some(view);
@@ -1034,45 +927,63 @@ impl HutacaApp {
                     RunView::Tests => "Test Explorer",
                 };
                 ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), 38.0),
+                    vec2(ui.available_width(), size::HEADER),
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         ui.add_space(16.0);
-                        ui.label(
-                            RichText::new(title.to_uppercase())
-                                .size(theme::FS_CAPS)
-                                .color(theme::TEXT_WEAK)
-                                .family(theme::bold())
-                                .extra_letter_spacing(0.8),
-                        );
+                        ui.label(widgets::panel_title(title));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.add_space(8.0);
                             ui.spacing_mut().item_spacing.x = 2.0;
                             match self.run_view {
                                 RunView::Run => {
-                                    if icons::button(ui, Icon::Gear, theme::TEXT_WEAK, 24.0, "Edit .hutaca/launch.toml")
-                                        .clicked()
+                                    if icons::button(
+                                        ui,
+                                        Icon::Settings,
+                                        theme::TEXT_WEAK,
+                                        size::CONTROL_SM,
+                                        "Edit .hutaca/launch.toml",
+                                    )
+                                    .clicked()
                                     {
                                         a.push(Action::EditLaunchFile);
                                     }
-                                    if icons::button(ui, Icon::Refresh, theme::TEXT_WEAK, 24.0, "Rescan workspace")
-                                        .clicked()
+                                    if icons::button(
+                                        ui,
+                                        Icon::Refresh,
+                                        theme::TEXT_WEAK,
+                                        size::CONTROL_SM,
+                                        "Rescan workspace",
+                                    )
+                                    .clicked()
                                     {
                                         a.push(Action::Reload);
                                     }
                                 }
                                 RunView::Debug => {
                                     if self.debug.is_some()
-                                        && icons::button(ui, Icon::Stop, theme::RED, 24.0, "Stop debugging (Shift+F5)")
-                                            .clicked()
+                                        && icons::button(
+                                            ui,
+                                            Icon::Stop,
+                                            theme::DANGER,
+                                            size::CONTROL_SM,
+                                            "Stop debugging (Shift+F5)",
+                                        )
+                                        .clicked()
                                     {
                                         a.push(Action::StopAll);
                                     }
                                 }
                                 RunView::Ports => {}
                                 RunView::Tests => {
-                                    if icons::button(ui, Icon::Refresh, theme::TEXT_WEAK, 24.0, "Look for tests again")
-                                        .clicked()
+                                    if icons::button(
+                                        ui,
+                                        Icon::Refresh,
+                                        theme::TEXT_WEAK,
+                                        size::CONTROL_SM,
+                                        "Look for tests again",
+                                    )
+                                    .clicked()
                                     {
                                         a.push(Action::Reload);
                                     }
@@ -1097,7 +1008,7 @@ impl HutacaApp {
         ui.horizontal(|ui| {
             ui.add_space(12.0);
             ui.spacing_mut().item_spacing.x = 3.0;
-            icons::inline(ui, Icon::Chevron, theme::TEXT_WEAK, 13.0);
+            icons::inline(ui, Icon::ChevronDown, theme::TEXT_WEAK, 13.0);
             ui.label(RichText::new(text.to_uppercase()).size(theme::FS_CAPS).color(theme::TEXT).family(theme::bold()));
         });
         ui.add_space(4.0);
@@ -1115,7 +1026,7 @@ impl HutacaApp {
         ui.spacing_mut().item_spacing.y = 0.0;
         if let Some(e) = &self.config_error {
             Self::padded(ui, |ui| {
-                ui.label(RichText::new(e).color(theme::RED).size(theme::FS_SMALL));
+                ui.label(RichText::new(e).color(theme::DANGER).size(theme::FS_SMALL));
             });
         }
         if self.root.is_none() {
@@ -1155,7 +1066,7 @@ impl HutacaApp {
         if debugging {
             ("Debugging", theme::ACCENT)
         } else if self.is_config_or_members_running(i) {
-            ("Running", theme::GREEN)
+            ("Running", theme::SUCCESS)
         } else {
             ("Stopped", theme::TEXT_FAINT)
         }
@@ -1208,7 +1119,7 @@ impl HutacaApp {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 0.0;
                                 if running {
-                                    if icons::button(ui, Icon::Stop, theme::RED, 28.0, &format!("Stop {}", c.name))
+                                    if icons::button(ui, Icon::Stop, theme::DANGER, 28.0, &format!("Stop {}", c.name))
                                         .clicked()
                                     {
                                         a.push(Action::StopConfig(i));
@@ -1217,7 +1128,7 @@ impl HutacaApp {
                                         && icons::button(
                                             ui,
                                             Icon::Refresh,
-                                            theme::BLUE,
+                                            theme::INFO,
                                             28.0,
                                             &format!("Restart {}", c.name),
                                         )
@@ -1237,7 +1148,7 @@ impl HutacaApp {
                                     {
                                         a.push(Action::Debug(i));
                                     }
-                                    if icons::button(ui, Icon::Run, theme::GREEN, 28.0, &format!("Run {}", c.name))
+                                    if icons::button(ui, Icon::Run, theme::SUCCESS, 28.0, &format!("Run {}", c.name))
                                         .clicked()
                                     {
                                         a.push(Action::Run(i));
@@ -1272,7 +1183,7 @@ impl HutacaApp {
             Frame::new()
                 .fill(theme::BG_CARD)
                 .stroke(Stroke::new(1.0, theme::BORDER))
-                .corner_radius(CornerRadius::same(6))
+                .corner_radius(radius::BASE)
                 .inner_margin(Margin::same(12))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -1317,7 +1228,7 @@ impl HutacaApp {
                         field(ui, "Opens", &mut |ui| {
                             let link = ui
                                 .add(
-                                    Label::new(RichText::new(url).size(theme::FS_SMALL).color(theme::BLUE))
+                                    Label::new(RichText::new(url).size(theme::FS_SMALL).color(theme::INFO))
                                         .sense(Sense::click()),
                                 )
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1349,9 +1260,9 @@ impl HutacaApp {
                                     DebugAdapterKind::JsDebug => ("js-debug (Chrome / Edge)", self.js_debug.is_some()),
                                 };
                                 let (mark, color, note) = if found {
-                                    ("✓", theme::GREEN, "")
+                                    ("✓", theme::SUCCESS, "")
                                 } else {
-                                    ("!", theme::YELLOW, ": not installed, run scripts/install-debuggers")
+                                    ("!", theme::WARNING, ": not installed, run scripts/install-debuggers")
                                 };
                                 ui.horizontal_wrapped(|ui| {
                                     ui.spacing_mut().item_spacing.x = 6.0;
@@ -1402,9 +1313,9 @@ impl HutacaApp {
         for p in &self.ports {
             let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
             if row.hovered() {
-                ui.painter().rect_filled(rect.shrink2(vec2(6.0, 1.0)), 6.0, theme::BG_HOVER);
+                ui.painter().rect_filled(rect.shrink2(vec2(6.0, 1.0)), radius::BASE, theme::BG_HOVER);
             }
-            let dot = if p.open { theme::GREEN } else { theme::TEXT_WEAK };
+            let dot = if p.open { theme::SUCCESS } else { theme::TEXT_WEAK };
             ui.painter().circle_filled(egui::pos2(rect.left() + 22.0, rect.top() + 15.0), 4.0, dot);
             let text_left = rect.left() + 36.0;
             let buttons = Rect::from_min_max(egui::pos2(rect.right() - 70.0, rect.top()), rect.right_bottom());
@@ -1419,7 +1330,7 @@ impl HutacaApp {
             ui_row.spacing_mut().item_spacing.y = 2.0;
             let link = ui_row
                 .add(
-                    Label::new(mono(&p.url, theme::BLUE).size(12.0))
+                    Label::new(mono(&p.url, theme::INFO).size(12.0))
                         .sense(Sense::click())
                         .wrap_mode(egui::TextWrapMode::Truncate),
                 )
@@ -1443,10 +1354,19 @@ impl HutacaApp {
                     .layout(Layout::right_to_left(Align::Center)),
             );
             ui_buttons.spacing_mut().item_spacing.x = 2.0;
-            if icons::button(&mut ui_buttons, Icon::Copy, theme::TEXT_WEAK, 24.0, "Copy address").clicked() {
+            if icons::button(&mut ui_buttons, Icon::Copy, theme::TEXT_WEAK, size::CONTROL_SM, "Copy address").clicked()
+            {
                 ui.ctx().copy_text(p.url.clone());
             }
-            if icons::button(&mut ui_buttons, Icon::External, theme::TEXT_WEAK, 24.0, "Open in the browser").clicked() {
+            if icons::button(
+                &mut ui_buttons,
+                Icon::LinkExternal,
+                theme::TEXT_WEAK,
+                size::CONTROL_SM,
+                "Open in the browser",
+            )
+            .clicked()
+            {
                 a.push(Action::OpenUrl(p.url.clone()));
             }
         }
@@ -1478,7 +1398,7 @@ impl HutacaApp {
                 let w = cols[0].available_width();
                 if running {
                     let stop = egui::Button::new(RichText::new("■  Stop").color(Color32::WHITE))
-                        .fill(theme::RED.gamma_multiply(0.8))
+                        .fill(theme::DANGER.gamma_multiply(0.8))
                         .stroke(Stroke::NONE)
                         .min_size(vec2(w, 26.0));
                     if cols[0].add(stop).on_hover_text("Stop the test run").clicked() {
@@ -1509,8 +1429,8 @@ impl HutacaApp {
                 if !self.tests.loaded {
                     ui.label(small("Looking for tests…".into(), theme::TEXT_WEAK));
                 } else if passed + failed + skipped > 0 {
-                    ui.label(small(format!("✓ {passed}"), theme::GREEN)).on_hover_text("Passed");
-                    let failed_color = if failed > 0 { theme::RED } else { theme::TEXT_WEAK };
+                    ui.label(small(format!("✓ {passed}"), theme::SUCCESS)).on_hover_text("Passed");
+                    let failed_color = if failed > 0 { theme::DANGER } else { theme::TEXT_WEAK };
                     ui.label(small(format!("✗ {failed}"), failed_color)).on_hover_text("Failed");
                     ui.label(small(format!("○ {skipped}"), theme::TEXT_WEAK)).on_hover_text("Skipped");
                     let time = self
@@ -1530,11 +1450,11 @@ impl HutacaApp {
                     ));
                 }
                 if let Some(run) = &self.tests.run {
-                    ui.label(small(format!("Running {}…", run.label.trim_start_matches("Tests: ")), theme::YELLOW));
+                    ui.label(small(format!("Running {}…", run.label.trim_start_matches("Tests: ")), theme::WARNING));
                 }
             });
             if let Some(e) = &self.tests.error {
-                ui.add(Label::new(RichText::new(e).size(theme::FS_SMALL).color(theme::RED)).wrap());
+                ui.add(Label::new(RichText::new(e).size(theme::FS_SMALL).color(theme::DANGER)).wrap());
             }
         });
         ui.add_space(6.0);
@@ -1574,7 +1494,7 @@ impl HutacaApp {
             let x = rect.left() + 10.0 + row.depth as f32 * 14.0;
             let mut text_left = x + 18.0;
             if let RowTarget::Fold(_) = &row.target {
-                let icon = if row.folded { Icon::ChevronRight } else { Icon::Chevron };
+                let icon = if row.folded { Icon::ChevronRight } else { Icon::ChevronDown };
                 let r = Rect::from_center_size(egui::pos2(x + 6.0, rect.center().y), vec2(13.0, 13.0));
                 icons::paint(ui.painter(), icon, r, theme::TEXT_WEAK);
                 text_left += 14.0;
@@ -1590,7 +1510,7 @@ impl HutacaApp {
                 // Always there, so a click lands on it even before the row shows it.
                 let run = ui.interact(run_rect, ui.scope_id().with(("run-test", &row.scope)), Sense::click());
                 if hovered || run.hovered() {
-                    let color = if run.hovered() { theme::GREEN } else { theme::GREEN.gamma_multiply(0.8) };
+                    let color = if run.hovered() { theme::SUCCESS } else { theme::SUCCESS.gamma_multiply(0.8) };
                     icons::paint(ui.painter(), Icon::Run, run_rect.shrink(4.0), color);
                     meta_right = run_rect.left() - 4.0;
                 }
@@ -1692,7 +1612,7 @@ impl HutacaApp {
             Frame::new()
                 .fill(theme::BG_CARD)
                 .stroke(Stroke::new(1.0, theme::BORDER))
-                .corner_radius(CornerRadius::same(6))
+                .corner_radius(radius::BASE)
                 .inner_margin(Margin::same(12))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -1700,7 +1620,7 @@ impl HutacaApp {
                     let link = |ui: &mut Ui, text: String, file: &Path, line: usize, a: &mut Vec<Action>| {
                         let r = ui
                             .add(
-                                Label::new(RichText::new(text).size(theme::FS_SMALL).color(theme::BLUE))
+                                Label::new(RichText::new(text).size(theme::FS_SMALL).color(theme::INFO))
                                     .sense(Sense::click()),
                             )
                             .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1717,13 +1637,15 @@ impl HutacaApp {
                     });
                     let time = result.and_then(|r| r.duration_ms).map(duration_text);
                     let (status_text, color) = match status {
-                        RowStatus::Running => ("Running…".to_string(), theme::YELLOW),
-                        RowStatus::Passed => {
-                            (format!("✓ Passed{}", time.map(|t| format!(" in {t}")).unwrap_or_default()), theme::GREEN)
-                        }
-                        RowStatus::Failed => {
-                            (format!("✗ Failed{}", time.map(|t| format!(" after {t}")).unwrap_or_default()), theme::RED)
-                        }
+                        RowStatus::Running => ("Running…".to_string(), theme::WARNING),
+                        RowStatus::Passed => (
+                            format!("✓ Passed{}", time.map(|t| format!(" in {t}")).unwrap_or_default()),
+                            theme::SUCCESS,
+                        ),
+                        RowStatus::Failed => (
+                            format!("✗ Failed{}", time.map(|t| format!(" after {t}")).unwrap_or_default()),
+                            theme::DANGER,
+                        ),
                         RowStatus::Skipped => ("○ Skipped".to_string(), theme::TEXT_WEAK),
                         RowStatus::NotRun if test.skip => ("○ Skipped (not run yet)".to_string(), theme::TEXT_WEAK),
                         RowStatus::NotRun => ("Not run yet".to_string(), theme::TEXT_WEAK),
@@ -1736,8 +1658,8 @@ impl HutacaApp {
                             ui.spacing_mut().item_spacing.y = 2.0;
                             for r in runs {
                                 let (mark, c) = match r.outcome {
-                                    hutaca_core::testrun::Outcome::Passed => ("✓", theme::GREEN),
-                                    hutaca_core::testrun::Outcome::Failed => ("✗", theme::RED),
+                                    hutaca_core::testrun::Outcome::Passed => ("✓", theme::SUCCESS),
+                                    hutaca_core::testrun::Outcome::Failed => ("✗", theme::DANGER),
                                     hutaca_core::testrun::Outcome::Skipped => ("○", theme::TEXT_WEAK),
                                 };
                                 ui.horizontal(|ui| {
@@ -1763,13 +1685,15 @@ impl HutacaApp {
                         if runs.len() > 1 {
                             ui.add(Label::new(mono(&r.name, theme::TEXT_WEAK).size(11.0)).truncate());
                         }
-                        Frame::new().fill(fill).stroke(Stroke::new(1.0, stroke)).corner_radius(4).inner_margin(8).show(
-                            ui,
-                            |ui| {
+                        Frame::new()
+                            .fill(fill)
+                            .stroke(Stroke::new(1.0, stroke))
+                            .corner_radius(radius::BASE)
+                            .inner_margin(8)
+                            .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.add(Label::new(mono(&message, text).size(11.5)).wrap());
-                            },
-                        );
+                            });
                         if let Some((file, line)) = &r.location {
                             let shown = hutaca_core::workspace::display_path(&root, file);
                             link(ui, format!("{shown}:{}", line + 1), file, *line, a);
@@ -1806,7 +1730,7 @@ impl HutacaApp {
                         let color = if f.path.is_some() { theme::TEXT } else { theme::TEXT_FAINT };
                         let r = row(ui, ("frame", i), i == d.selected_frame, |ui| {
                             if i == d.selected_frame {
-                                icons::inline(ui, Icon::Caret, theme::YELLOW, 12.0);
+                                icons::inline(ui, Icon::StackFrameActive, theme::WARNING, 12.0);
                             } else {
                                 ui.add_space(12.0);
                             }
@@ -1871,7 +1795,7 @@ impl HutacaApp {
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     let mut remove = false;
                     let r = row(ui, ("bp", path, line), false, |ui| {
-                        dot(ui, theme::RED);
+                        dot(ui, theme::DANGER);
                         ui.add(Label::new(RichText::new(&name).color(theme::TEXT)).selectable(false));
                         ui.add(
                             Label::new(
@@ -1880,7 +1804,7 @@ impl HutacaApp {
                             .selectable(false),
                         );
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if icons::button(ui, Icon::Close, theme::TEXT_FAINT, 18.0, "Remove").clicked() {
+                            if icons::button(ui, Icon::Close, theme::TEXT_FAINT, size::CONTROL_XS, "Remove").clicked() {
                                 remove = true;
                             }
                         });
@@ -1899,7 +1823,7 @@ impl HutacaApp {
         Self::padded(ui, |ui| {
             let tool = |ui: &mut Ui, name: &str, what: &str, ok: bool, tip: String| {
                 row(ui, ("tool", name), false, |ui| {
-                    dot(ui, if ok { theme::GREEN } else { theme::YELLOW });
+                    dot(ui, if ok { theme::SUCCESS } else { theme::WARNING });
                     ui.add(
                         Label::new(RichText::new(name).color(if ok { theme::TEXT } else { theme::TEXT_WEAK }))
                             .selectable(false),
@@ -1910,7 +1834,7 @@ impl HutacaApp {
                     );
                     if !ok {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(RichText::new("missing").color(theme::YELLOW).size(theme::FS_SMALL));
+                            ui.label(RichText::new("missing").color(theme::WARNING).size(theme::FS_SMALL));
                         });
                     }
                 })
@@ -2002,7 +1926,7 @@ impl HutacaApp {
         for hit in &self.search.hits {
             if last != Some(&hit.path) {
                 ui.add_space(4.0);
-                ui.label(RichText::new(rel(self, &hit.path)).color(theme::BLUE).size(12.5));
+                ui.label(RichText::new(rel(self, &hit.path)).color(theme::INFO).size(12.5));
                 last = Some(&hit.path);
             }
             let text = mono(format!("{:>4}  {}", hit.line + 1, hit.text), theme::TEXT);
@@ -2030,9 +1954,9 @@ impl HutacaApp {
         for (status, path) in &g.changes {
             ui.horizontal(|ui| {
                 let color = match status.as_str() {
-                    "M" | "MM" | "AM" => theme::YELLOW,
-                    "A" | "??" => theme::GREEN,
-                    "D" => theme::RED,
+                    "M" | "MM" | "AM" => theme::WARNING,
+                    "A" | "??" => theme::SUCCESS,
+                    "D" => theme::DANGER,
                     _ => theme::TEXT_WEAK,
                 };
                 ui.label(mono(format!("{status:>2}"), color));
@@ -2053,39 +1977,28 @@ impl HutacaApp {
     fn status_bar(&mut self, ui: &mut Ui) {
         let mut a = Vec::new();
         let debugging = self.debug.is_some();
-        let (bg, fg) = if debugging {
-            (theme::ACCENT, Color32::from_rgb(0x1a, 0x10, 0x08))
-        } else {
-            (theme::BG_TITLE, theme::TEXT_WEAK)
-        };
+        let (bg, fg) = if debugging { (theme::ACCENT, theme::ON_ACCENT) } else { (theme::BG_TITLE, theme::TEXT_WEAK) };
         Panel::bottom("status")
-            .exact_size(24.0)
+            .exact_size(size::STATUS_BAR)
             .resizable(false)
             .show_separator_line(false)
-            .frame(Frame::new().fill(bg).inner_margin(Margin::symmetric(8, 0)))
+            .frame(Frame::new().fill(bg).inner_margin(theme::margin(space::MD, 0.0)))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    let item = |ui: &mut Ui, text: String, tip: &str| -> egui::Response {
-                        let r = ui
-                            .add(
-                                egui::Button::new(RichText::new(text).size(theme::FS_SMALL).color(fg))
-                                    .frame_when_inactive(false)
-                                    .corner_radius(4)
-                                    .min_size(vec2(0.0, 20.0)),
-                            )
-                            .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if tip.is_empty() { r } else { r.on_hover_text(tip) }
+                    ui.spacing_mut().item_spacing.x = space::XXS;
+                    let icon_item = |ui: &mut Ui, icon: Option<Icon>, text: String, tip: &str| {
+                        widgets::status_item(ui, icon, &text, fg, tip)
                     };
+                    let item = |ui: &mut Ui, text: String, tip: &str| icon_item(ui, None, text, tip);
                     if let Some(g) = &self.git {
-                        let mut text = format!("⎇ {}", g.branch);
+                        let mut text = g.branch.clone();
                         if !g.changes.is_empty() {
                             text.push('*');
                         }
                         if g.ahead + g.behind > 0 {
                             text.push_str(&format!("  ↑{} ↓{}", g.ahead, g.behind));
                         }
-                        if item(ui, text, "Git").clicked() {
+                        if icon_item(ui, Some(Icon::GitBranch), text, "Git").clicked() {
                             self.activity = Activity::Git;
                             self.sidebar_open = true;
                         }
@@ -2093,17 +2006,20 @@ impl HutacaApp {
                     let problems = self.all_problems();
                     let errors = problems.iter().filter(|p| matches!(p.severity, Severity::Error)).count();
                     let warnings = problems.iter().filter(|p| matches!(p.severity, Severity::Warning)).count();
-                    if item(ui, format!("⊗ {errors}   ⚠ {warnings}"), "Problems").clicked() {
+                    let e = icon_item(ui, Some(Icon::Error), errors.to_string(), "Problems");
+                    let w = icon_item(ui, Some(Icon::Warning), warnings.to_string(), "Problems");
+                    if e.clicked() || w.clicked() {
                         a.push(Action::ShowBottom(BottomTab::Problems));
                     }
                     let (passed, failed, _) = self.tests.counts();
                     let tests_text = if self.tests.run.is_some() {
-                        Some(format!("Testing…  ✓ {passed}  ✗ {failed}"))
+                        Some(format!("Testing…  {passed} passed  {failed} failed"))
                     } else {
-                        (passed + failed > 0).then(|| format!("✓ {passed}  ✗ {failed}"))
+                        (passed + failed > 0).then(|| format!("{passed} passed  {failed} failed"))
                     };
+                    let tests_icon = if failed > 0 { Icon::Error } else { Icon::Pass };
                     if let Some(text) = tests_text
-                        && item(ui, text, "Test Explorer").clicked()
+                        && icon_item(ui, Some(tests_icon), text, "Test Explorer").clicked()
                     {
                         self.run_open = true;
                         self.run_view = RunView::Tests;
@@ -2116,20 +2032,22 @@ impl HutacaApp {
                         } else {
                             "Debugging".to_string()
                         };
-                        item(ui, format!("● {state}"), "");
+                        icon_item(ui, Some(Icon::Debug), state, "");
                     } else {
                         let mut running: Vec<&str> = self.procs.values().map(|p| p.config.as_str()).collect();
                         running.sort_unstable();
                         running.dedup();
-                        if !running.is_empty() && item(ui, format!("▶ {}", running.join(", ")), "Running").clicked() {
+                        if !running.is_empty()
+                            && icon_item(ui, Some(Icon::Run), running.join(", "), "Running").clicked()
+                        {
                             a.push(Action::ShowBottom(BottomTab::Output));
                         }
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
+                        ui.spacing_mut().item_spacing.x = space::XXS;
                         let Some(d) = self.active_doc() else { return };
                         if let Some(tool) = self.formatting.get(&d.path) {
-                            item(ui, format!("⟳ {} {tool}…", "Formatting with"), "");
+                            icon_item(ui, Some(Icon::Sync), format!("Formatting with {tool}…"), "");
                         }
                         let family = d.lang.family();
                         let lang = d.lang.name();
@@ -2140,8 +2058,8 @@ impl HutacaApp {
                             format!("{}: {}", "Spaces", d.indent.len())
                         };
                         if let Some((text, ok)) = self.lsp_label(family) {
-                            let mark = if ok { "✓" } else { "○" };
-                            item(ui, format!("{mark} {text}"), "Language server");
+                            let mark = if ok { Icon::Check } else { Icon::CircleOutline };
+                            icon_item(ui, Some(mark), text, "Language server");
                         }
                         let format_tip = match self.settings.format.on_save {
                             true => "Format on save: on. Click to turn off",
@@ -2223,7 +2141,11 @@ impl HutacaApp {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let r = ui.add(Label::new(text).sense(Sense::click()).selectable(false));
                     if tab == BottomTab::Problems && problems > 0 {
-                        badge(ui, &problems.to_string(), if self.has_errors() { theme::RED } else { theme::YELLOW });
+                        badge(
+                            ui,
+                            &problems.to_string(),
+                            if self.has_errors() { theme::DANGER } else { theme::WARNING },
+                        );
                     }
                     r
                 })
@@ -2243,14 +2165,14 @@ impl HutacaApp {
             match self.bottom_tab {
                 BottomTab::Terminal => {
                     if !self.terminals.is_empty()
-                        && icons::button(ui, Icon::Trash, theme::TEXT_WEAK, 24.0, "Kill terminal").clicked()
+                        && icons::button(ui, Icon::Trash, theme::TEXT_WEAK, size::CONTROL_SM, "Kill terminal").clicked()
                     {
                         a.push(Action::CloseTerminal(self.active_terminal));
                     }
-                    if icons::button(ui, Icon::Clear, theme::TEXT_WEAK, 24.0, "Clear").clicked() {
+                    if icons::button(ui, Icon::ClearAll, theme::TEXT_WEAK, size::CONTROL_SM, "Clear").clicked() {
                         a.push(Action::ClearOutput);
                     }
-                    if icons::button(ui, Icon::Plus, theme::TEXT_WEAK, 24.0, "New terminal").clicked() {
+                    if icons::button(ui, Icon::Add, theme::TEXT_WEAK, size::CONTROL_SM, "New terminal").clicked() {
                         a.push(Action::NewTerminal);
                     }
                     ui.add_space(6.0);
@@ -2262,7 +2184,7 @@ impl HutacaApp {
                     }
                 }
                 BottomTab::Output => {
-                    if icons::button(ui, Icon::Clear, theme::TEXT_WEAK, 24.0, "Clear").clicked() {
+                    if icons::button(ui, Icon::ClearAll, theme::TEXT_WEAK, size::CONTROL_SM, "Clear").clicked() {
                         a.push(Action::ClearOutput);
                     }
                 }
@@ -2286,9 +2208,9 @@ impl HutacaApp {
         let over_close = r.hovered() && pointer.is_some_and(|p| close_rect.contains(p));
         let painter = ui.painter();
         if active {
-            painter.rect_filled(rect, 6.0, theme::BG_ACTIVE);
+            painter.rect_filled(rect, radius::BASE, theme::BG_ACTIVE);
         } else if r.hovered() {
-            painter.rect_filled(rect, 6.0, theme::BG_HOVER);
+            painter.rect_filled(rect, radius::BASE, theme::BG_HOVER);
         }
         icons::paint(
             painter,
@@ -2299,7 +2221,7 @@ impl HutacaApp {
         painter.galley(egui::pos2(rect.left() + 25.0, rect.center().y - galley.size().y / 2.0), galley, theme::TEXT);
         if r.hovered() || active {
             if over_close {
-                painter.rect_filled(close_rect, 4.0, theme::BG_CARD_HOVER);
+                painter.rect_filled(close_rect, radius::SMALL, theme::BG_CARD_HOVER);
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
             icons::paint(painter, Icon::Close, close_rect, theme::TEXT_WEAK);
@@ -2376,9 +2298,9 @@ impl HutacaApp {
             ui.spacing_mut().item_spacing.y = 0.0;
             for (n, p) in problems.into_iter().enumerate() {
                 let color = match p.severity {
-                    Severity::Error => theme::RED,
-                    Severity::Warning => theme::YELLOW,
-                    Severity::Info => theme::BLUE,
+                    Severity::Error => theme::DANGER,
+                    Severity::Warning => theme::WARNING,
+                    Severity::Info => theme::INFO,
                 };
                 let r = row(ui, ("problem", n), false, |ui| {
                     dot(ui, color);
@@ -2503,8 +2425,8 @@ impl HutacaApp {
         );
         Frame::new().inner_margin(Margin { left: 6, right: 12, top: 0, bottom: 6 }).show(ui, |ui| {
             ui.horizontal(|ui| {
-                let toggle = if self.find.replace_open { Icon::Chevron } else { Icon::ChevronRight };
-                if icons::button(ui, toggle, theme::TEXT_WEAK, 22.0, &replace_texts.0).clicked() {
+                let toggle = if self.find.replace_open { Icon::ChevronDown } else { Icon::ChevronRight };
+                if icons::button(ui, toggle, theme::TEXT_WEAK, size::CONTROL_SM, &replace_texts.0).clicked() {
                     self.find.replace_open = !self.find.replace_open;
                 }
                 let field = ui.add(
@@ -2538,13 +2460,17 @@ impl HutacaApp {
                     self.find.case_sensitive = !self.find.case_sensitive;
                 }
                 let any = !self.find.matches.is_empty();
-                if icons::button_enabled(ui, any, Icon::ChevronUp, theme::TEXT_WEAK, 22.0, &tips.1).clicked() {
+                if icons::button_enabled(ui, any, Icon::ChevronUp, theme::TEXT_WEAK, size::CONTROL_SM, &tips.1)
+                    .clicked()
+                {
                     a.push(Action::FindPrevious);
                 }
-                if icons::button_enabled(ui, any, Icon::Chevron, theme::TEXT_WEAK, 22.0, &tips.2).clicked() {
+                if icons::button_enabled(ui, any, Icon::ChevronDown, theme::TEXT_WEAK, size::CONTROL_SM, &tips.2)
+                    .clicked()
+                {
                     a.push(Action::FindNext);
                 }
-                if icons::button(ui, Icon::Close, theme::TEXT_WEAK, 22.0, &tips.3).clicked() {
+                if icons::button(ui, Icon::Close, theme::TEXT_WEAK, size::CONTROL_SM, &tips.3).clicked() {
                     a.push(Action::CloseFind);
                 }
             });
@@ -2594,14 +2520,14 @@ impl HutacaApp {
             }
         };
         Frame::new()
-            .fill(theme::YELLOW.gamma_multiply(0.14))
-            .stroke(Stroke::new(1.0, theme::YELLOW.gamma_multiply(0.5)))
+            .fill(theme::WARNING.gamma_multiply(0.14))
+            .stroke(Stroke::new(1.0, theme::WARNING.gamma_multiply(0.5)))
             .inner_margin(Margin { left: 12, right: 12, top: 5, bottom: 5 })
             .outer_margin(Margin { left: 6, right: 6, top: 0, bottom: 6 })
-            .corner_radius(4)
+            .corner_radius(radius::BASE)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("⚠").color(theme::YELLOW));
+                    ui.label(RichText::new("⚠").color(theme::WARNING));
                     ui.label(RichText::new(text).color(theme::TEXT).size(12.5));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         for (label, action) in buttons.iter().rev() {
@@ -2632,8 +2558,8 @@ impl HutacaApp {
                                 if active { theme::TEXT } else { theme::TEXT_WEAK },
                             );
                             let badge_color = match d.lang.family() {
-                                Family::CSharp => theme::PURPLE,
-                                Family::Web => theme::BLUE,
+                                Family::CSharp => theme::LANG_CSHARP,
+                                Family::Web => theme::INFO,
                                 Family::Other => theme::TEXT_FAINT,
                             };
                             let badge = ui.painter().layout_no_wrap(
@@ -2663,11 +2589,11 @@ impl HutacaApp {
                             );
                             let over_close = r.hover_pos().is_some_and(|p| close.contains(p));
                             if over_close {
-                                painter.rect_filled(close, 4.0, theme::BG_CARD_HOVER);
+                                painter.rect_filled(close, radius::SMALL, theme::BG_CARD_HOVER);
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                             }
                             if d.is_dirty() && !over_close {
-                                icons::paint(painter, Icon::Dot, close, theme::TEXT_WEAK);
+                                icons::paint(painter, Icon::CircleFilled, close, theme::TEXT_WEAK);
                             } else if active || r.hovered() {
                                 icons::paint(painter, Icon::Close, close, theme::TEXT_WEAK);
                             }
@@ -2687,6 +2613,7 @@ impl HutacaApp {
     }
 
     fn tab_menu(&self, ui: &mut Ui, i: usize, path: &Path, a: &mut Vec<Action>) {
+        widgets::menu_items(ui);
         let close_key = if cfg!(target_os = "macos") { "⌘W" } else { "Ctrl+W" };
         let items = [
             (format!("{}   {close_key}", "Close"), Action::CloseTab(i)),
@@ -2863,7 +2790,7 @@ impl HutacaApp {
                     return;
                 }
                 if let Some(e) = &list.error {
-                    ui.label(RichText::new(e).color(theme::RED));
+                    ui.label(RichText::new(e).color(theme::DANGER));
                 }
                 let via = match list.via {
                     "LSP" => "language server",
@@ -2891,7 +2818,7 @@ impl HutacaApp {
                             .scope_builder(UiBuilder::new().id_salt(("site", i)).sense(Sense::click()), |ui| {
                                 let frame = Frame::new()
                                     .fill(if selected { theme::BG_ACTIVE } else { Color32::TRANSPARENT })
-                                    .corner_radius(6)
+                                    .corner_radius(radius::BASE)
                                     .inner_margin(Margin { left: 10, right: 8, top: 5, bottom: 5 })
                                     .show(ui, |ui| {
                                         ui.set_width(ui.available_width());
@@ -2903,7 +2830,7 @@ impl HutacaApp {
                                                 site.caller.clone()
                                             };
                                             ui.add(
-                                                Label::new(theme::strong(caller, 13.0).color(theme::BLUE))
+                                                Label::new(theme::strong(caller, 13.0).color(theme::INFO))
                                                     .selectable(false),
                                             );
                                             let file = root
@@ -3005,8 +2932,8 @@ impl HutacaApp {
                     let (dir, name) = m.rsplit_once('/').map_or(("", m.as_str()), |(d, n)| (d, n));
                     let lang = hutaca_core::Language::from_path(Path::new(name));
                     let badge_color = match lang.family() {
-                        Family::CSharp => theme::PURPLE,
-                        Family::Web => theme::BLUE,
+                        Family::CSharp => theme::LANG_CSHARP,
+                        Family::Web => theme::INFO,
                         Family::Other => theme::TEXT_FAINT,
                     };
                     let resp = row(ui, ("qo", i), i == q.selected, |ui| {
@@ -3259,7 +3186,7 @@ impl HutacaApp {
             }
             if let Some(e) = &p.error {
                 ui.add_space(4.0);
-                ui.label(RichText::new(e).color(theme::RED).size(12.5));
+                ui.label(RichText::new(e).color(theme::DANGER).size(12.5));
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
@@ -3295,7 +3222,7 @@ impl HutacaApp {
             ui.label(RichText::new(note).color(theme::TEXT_WEAK));
             ui.add_space(14.0);
             ui.horizontal(|ui| {
-                let danger = egui::Button::new(RichText::new(delete).color(Color32::WHITE)).fill(theme::RED);
+                let danger = egui::Button::new(RichText::new(delete).color(Color32::WHITE)).fill(theme::DANGER);
                 if ui.add(danger).clicked() {
                     choice = Some(true);
                 }
@@ -3360,7 +3287,7 @@ impl HutacaApp {
                 let frame = Frame::new()
                     .fill(theme::BG_CARD)
                     .stroke(Stroke::new(1.0, theme::BORDER_STRONG))
-                    .corner_radius(8)
+                    .corner_radius(radius::BASE)
                     .shadow(ui.visuals().popup_shadow)
                     .inner_margin(Margin { left: 16, right: 14, top: 10, bottom: 10 })
                     .show(ui, |ui| {
@@ -3400,6 +3327,7 @@ fn copy_path_items(ui: &mut Ui, root: Option<&Path>, path: &Path) {
 
 /// The right-click menu of a file or folder in the Explorer (`is_root`: the blank space under the tree).
 fn file_menu(ui: &mut Ui, menu: &FileMenu<'_>, path: &Path, is_dir: bool, a: &mut Vec<Action>) {
+    widgets::menu_items(ui);
     let dir = if is_dir { path } else { path.parent().unwrap_or(menu.root) };
     let is_root = path == menu.root;
     let mut item = |ui: &mut Ui, label: &str, action: Action| {
@@ -3435,7 +3363,7 @@ fn tree_node(
         let open = expanded.contains(&node.path);
         let r = ui.horizontal(|ui| {
             ui.add_space(indent);
-            icons::inline(ui, if open { Icon::Chevron } else { Icon::ChevronRight }, theme::TEXT_WEAK, 14.0);
+            icons::inline(ui, if open { Icon::ChevronDown } else { Icon::ChevronRight }, theme::TEXT_WEAK, 14.0);
             ui.add(Label::new(RichText::new(&node.name).color(theme::TEXT)).sense(Sense::click()).truncate())
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
         });
@@ -3486,7 +3414,7 @@ fn vars_tree(ui: &mut Ui, nodes: &[VarNode], path: &mut Vec<usize>, a: &mut Vec<
         } else {
             ui.horizontal(|ui| {
                 ui.add_space(18.0);
-                ui.label(mono(&n.var.name, theme::BLUE));
+                ui.label(mono(&n.var.name, theme::INFO));
                 ui.label(mono("=", theme::TEXT_WEAK));
                 ui.add(Label::new(mono(&n.var.value, theme::TEXT)).truncate()).on_hover_text(&n.var.type_name);
             });

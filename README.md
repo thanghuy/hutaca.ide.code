@@ -24,7 +24,7 @@ IDE nhẹ viết bằng Rust, chỉ để **chạy và debug** web (Angular, Rea
 - **Format chuẩn cho JS/TS và C#** (Shift+Alt+F): gọi đúng công cụ của dự án để kết quả trùng với CI và máy đồng nghiệp: **Prettier** cho TS/JS/JSON/CSS/HTML/Markdown/YAML (của workspace trong `node_modules/.bin`, không có thì trên PATH); C# dùng **CSharpier** nếu dự án đã chọn (`.config/dotnet-tools.json` hoặc `.csharpierrc`), không thì language server, rồi `dotnet format` theo `.editorconfig`. Format cả văn bản chưa lưu, chạy nền, một lần Ctrl+Z; breakpoint và con trỏ đi theo dòng. *Format khi lưu* bật/tắt bằng nút `{ }` ở thanh trạng thái. Lệnh *Tạo cấu hình format chuẩn* ghi `.editorconfig` (luật .NET chuẩn, 2 dấu cách cho web, 4 cho C#), `.prettierrc.json` và `.hutaca/settings.toml` nếu còn thiếu, không ghi đè file có sẵn.
 - **Bảng lệnh** (Ctrl+Shift+P hoặc F1): mọi lệnh kèm phím tắt, gõ để lọc (gõ không dấu cũng được: "format chuan"). Cũng là chỗ tra phím tắt.
 - Explorer: chuột phải để tạo file / thư mục (gõ `a/b.ts` tạo luôn thư mục), đổi tên, xoá, copy đường dẫn; tab và breakpoint đi theo khi đổi tên. Chuột phải tab: đóng tab khác / bên phải / đã lưu, hiện trong Explorer.
-- Cửa sổ nhỏ: bấm lại icon đang chọn ở thanh trái để ẩn/hiện khung bên.
+- Cửa sổ nhỏ: bấm lại icon đang chọn ở thanh trái để ẩn/hiện khung bên. Cửa sổ hẹp hơn 1000px thì khung Run bên phải khởi động ở trạng thái thu gọn.
 - Giao diện tiếng Anh (một ngôn ngữ duy nhất); nhớ workspace, tab đang mở, breakpoint và cấu hình đang chọn.
 - macOS, Linux, Windows. Một file chạy ~15 MB, khởi động tức thì, vẽ bằng GPU (egui).
 
@@ -158,8 +158,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 
 CI chỉ có hai pipeline: `.github/workflows/ci.yml` chạy unit test (fmt, clippy, `cargo test`) trên Linux, macOS, Windows cho mỗi push lên `main` và mỗi pull request; `.github/workflows/release.yml` build file chạy và bộ cài (tag `v*`, hoặc chạy tay trong tab Actions).
 
-Kiến trúc: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Danh sách việc (đã làm / sẽ làm): [docs/TASKS.md](docs/TASKS.md).
+Kiến trúc: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Design system (màu, chữ, khoảng cách, icon, component): [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md), xem trực tiếp bằng `cargo run -p hutaca-ide -- --design-system`. Danh sách việc (đã làm / sẽ làm): [docs/TASKS.md](docs/TASKS.md).
 
 ## English
 
-Hutaca is a small, fast IDE for running and debugging web (Angular, React) and C# projects, for a world where AI writes most of the code. It detects run configurations, runs and stops whole process trees, debugs .NET with netcoredbg and the browser with js-debug (both over DAP), and answers **Ctrl+F12 — who calls this function?** through the language server's call hierarchy or, without one, a fast parallel text search. Build with `cargo run --release -p hutaca-ide -- <folder>`; install debuggers with `scripts/install-debuggers.sh`. MIT licensed. Fonts: Inter and JetBrains Mono (SIL OFL 1.1). Code signing policy: [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
+Hutaca is a small, fast IDE for running and debugging web (Angular, React) and C# projects, for a world where AI writes most of the code. It detects run configurations, runs and stops whole process trees, debugs .NET with netcoredbg and the browser with js-debug (both over DAP), and answers **Ctrl+F12 — who calls this function?** through the language server's call hierarchy or, without one, a fast parallel text search. Build with `cargo run --release -p hutaca-ide -- <folder>`; install debuggers with `scripts/install-debuggers.sh`. MIT licensed. Fonts: Inter and JetBrains Mono (SIL OFL 1.1). Icons: [Codicons](https://github.com/microsoft/vscode-codicons) (CC BY 4.0). Design system: [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md), or run `hutaca --design-system`. Code signing policy: [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
