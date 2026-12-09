@@ -12,6 +12,16 @@ use hutaca_core::format::{Formatter, editorconfig_chain, merged_editorconfig};
 
 /// The formatted text, or why not (the tool's first lines of error output).
 pub fn run(formatter: &Formatter, file: &Path, root: &Path, text: &str) -> Result<String, String> {
+    format(formatter, file, root, text).map(|out| keep_line_breaks(text, out))
+}
+
+/// A file with `\n` line breaks keeps them: `dotnet format` on Windows writes
+/// `\r\n` when no `.editorconfig` says `end_of_line`, which would change every line.
+fn keep_line_breaks(input: &str, out: String) -> String {
+    if !input.contains("\r\n") && out.contains("\r\n") { out.replace("\r\n", "\n") } else { out }
+}
+
+fn format(formatter: &Formatter, file: &Path, root: &Path, text: &str) -> Result<String, String> {
     match formatter {
         Formatter::Prettier(program) => {
             let mut cmd = command(program, root);
@@ -126,10 +136,11 @@ mod tests {
     #[cfg(unix)]
     fn pipes_through_a_program() {
         // `cat --stdin-filepath x` fails: shows the error path. GNU cat says
-        // "unrecognized option '--stdin-filepath'", BSD/macOS cat "illegal option -- -".
+        // "unrecognized option '--stdin-filepath'", BSD/macOS cat "illegal option -- -",
+        // uutils cat (Ubuntu 25.10 on) "unexpected argument '--stdin-filepath' found".
         let cat = Formatter::Prettier("cat".into());
         let err = run(&cat, Path::new("/x/a.ts"), Path::new("/"), "x").unwrap_err();
-        assert!(err.contains("option"), "{err}");
+        assert!(err.contains("option") || err.contains("argument"), "{err}");
         // Bigger than a pipe's buffer both ways.
         let big = "đặt order\n".repeat(50_000);
         let echoed = pipe(command(Path::new("cat"), Path::new("/")), &big, Duration::from_secs(10)).unwrap();
@@ -139,6 +150,13 @@ mod tests {
         assert!(pipe(slow, "", Duration::from_millis(200)).unwrap_err().contains("no answer"));
         let missing = Formatter::Prettier("/nonexistent/prettier".into());
         assert!(run(&missing, Path::new("/a.ts"), Path::new("/"), "").unwrap_err().contains("/nonexistent/prettier"));
+    }
+
+    #[test]
+    fn keeps_the_files_line_breaks() {
+        assert_eq!(keep_line_breaks("a\nb\n", "a\r\nb\r\n".into()), "a\nb\n");
+        assert_eq!(keep_line_breaks("a\r\nb\r\n", "a\r\nb\r\n".into()), "a\r\nb\r\n");
+        assert_eq!(keep_line_breaks("a\r\nb", "a\nb".into()), "a\nb", "the tool's choice otherwise");
     }
 
     /// The real tools, when this machine has them.
