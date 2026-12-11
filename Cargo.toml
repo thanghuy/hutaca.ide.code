@@ -26,7 +26,7 @@ toml = "1.2"
 ignore = "0.4"
 regex = "1"
 fancy-regex = "0.21"
-similar = "2"
+similar = "3"
 roxmltree = "0.20"
 
 [profile.release]
