@@ -34,5 +34,5 @@ winresource = "0.1"
 
 [dev-dependencies]
 # Same version egui already uses: checks that every icon is in the icon font.
-skrifa = "0.49"
+skrifa = "0.50"
 tempfile = "3"
